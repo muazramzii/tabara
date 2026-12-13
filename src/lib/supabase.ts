@@ -17,13 +17,19 @@ if (!supabaseUrl || !supabaseAnonKey) {
   );
 }
 
+// With web.output "static", Expo renders every page once in Node at build
+// (and dev) time. There is no window there, and AsyncStorage's web backend is
+// localStorage, so touching it crashes the render. On the server there is no
+// user session to load anyway, so skip storage and timers entirely.
+const isServerRender = Platform.OS === "web" && typeof window === "undefined";
+
 export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
   auth: {
-    storage: AsyncStorage, // keeps users logged in between app reloads
-    autoRefreshToken: true,
-    persistSession: true,
+    storage: isServerRender ? undefined : AsyncStorage, // keeps users logged in between app reloads
+    autoRefreshToken: !isServerRender,
+    persistSession: !isServerRender,
     // On web the session can come back via a URL fragment; on native it can't.
-    detectSessionInUrl: Platform.OS === "web",
+    detectSessionInUrl: Platform.OS === "web" && !isServerRender,
   },
 });
 

@@ -1,4 +1,3 @@
-import React from "react";
 import { StyleSheet, Text, TextInput } from "react-native";
 
 // Maps fontWeight → the matching Nunito font file
@@ -19,14 +18,16 @@ const familyFor = (weight?: string | number) =>
 function patch(Comp: any) {
   if (!Comp || Comp.__nunito || typeof Comp.render !== "function") return;
   const oldRender = Comp.render;
-  Comp.render = function (...args: any[]) {
-    const origin = oldRender.apply(this, args);
-    if (!React.isValidElement(origin)) return origin;
-    const flat = StyleSheet.flatten((origin as any).props?.style) || {};
-    if (flat.fontFamily) return origin; // respect any explicit font
-    return React.cloneElement(origin as any, {
-      style: [{ fontFamily: familyFor(flat.fontWeight) }, (origin as any).props.style],
-    });
+  // Adjust the props going IN, not the element coming out. On web,
+  // react-native-web's render already returns a DOM <span>/<input> whose
+  // style is a resolved CSS object; wrapping that in an array crashes the
+  // browser ("Failed to set an indexed property on CSSStyleDeclaration").
+  // The incoming props still take React Native style arrays on every platform.
+  Comp.render = function (props: any, ...rest: any[]) {
+    const flat = StyleSheet.flatten(props?.style) || {};
+    if (flat.fontFamily) return oldRender.call(this, props, ...rest); // respect any explicit font
+    const style = [{ fontFamily: familyFor(flat.fontWeight) }, props?.style];
+    return oldRender.call(this, { ...props, style }, ...rest);
   };
   Comp.__nunito = true;
 }
