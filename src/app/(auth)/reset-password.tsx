@@ -2,7 +2,6 @@ import { Ionicons } from "@expo/vector-icons";
 import { Link, router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import {
-  Alert,
   Image,
   KeyboardAvoidingView,
   Platform,
@@ -13,6 +12,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { Alert } from "../../lib/alert";
 import { PasswordRules } from "../../components/ui/password-rules";
 import { theme } from "../../constants/theme";
 import { isValidPassword } from "../../lib/password";

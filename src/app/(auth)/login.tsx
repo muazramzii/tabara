@@ -2,7 +2,6 @@ import { Ionicons } from "@expo/vector-icons";
 import { Link, router } from "expo-router";
 import { useState } from "react";
 import {
-  Alert,
   Image,
   KeyboardAvoidingView,
   Platform,
@@ -13,6 +12,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { Alert } from "../../lib/alert";
 import { SocialAuth } from "../../components/ui/social-buttons";
 import { theme } from "../../constants/theme";
 import { supabase } from "../../lib/supabase";

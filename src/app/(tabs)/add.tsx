@@ -4,7 +4,6 @@ import { router } from "expo-router";
 import { useState } from "react";
 import {
   ActivityIndicator,
-  Alert,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -14,6 +13,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { Alert } from "../../lib/alert";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { CategoryField } from "../../components/ui/category-field";
 import { Segmented } from "../../components/ui/controls";
@@ -170,6 +170,9 @@ export default function Add() {
   };
 
   const onScanPress = () => {
+    // A browser only opens its file picker straight from a click, and on a
+    // phone that picker already offers the camera — so skip the choice.
+    if (Platform.OS === "web") return pickAndScan("library");
     Alert.alert("Add receipt", "Choose a source", [
       { text: "Take photo", onPress: () => pickAndScan("camera") },
       { text: "Choose from gallery", onPress: () => pickAndScan("library") },

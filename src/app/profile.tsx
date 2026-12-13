@@ -2,7 +2,6 @@ import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
 import { useEffect, useState } from "react";
 import {
-  Alert,
   Image,
   KeyboardAvoidingView,
   Modal,
@@ -15,6 +14,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { Alert } from "../lib/alert";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Card, ProgressBar, SectionHeader, StatCard } from "../components/ui/cards";
 import { ScreenHeader } from "../components/ui/controls";

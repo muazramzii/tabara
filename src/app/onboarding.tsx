@@ -3,7 +3,6 @@ import { router } from "expo-router";
 import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
-  Alert,
   Image,
   KeyboardAvoidingView,
   Platform,
@@ -14,6 +13,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { Alert } from "../lib/alert";
 import { theme } from "../constants/theme";
 import { useAuth } from "../lib/auth-context";
 import { saveUserProfile } from "../lib/db";

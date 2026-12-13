@@ -3,7 +3,6 @@ import * as ImagePicker from "expo-image-picker";
 import { useRef, useState } from "react";
 import {
   ActivityIndicator,
-  Alert,
   Image,
   KeyboardAvoidingView,
   Platform,
@@ -14,6 +13,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { Alert } from "../../lib/alert";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ProgressBar } from "../../components/ui/cards";
 import { RichText } from "../../components/ui/rich-text";
@@ -256,6 +256,9 @@ export default function Kapy() {
   };
 
   const onAttachPress = () => {
+    // A browser only opens its file picker straight from a click, and on a
+    // phone that picker already offers the camera — so skip the choice.
+    if (Platform.OS === "web") return attachReceipt("library");
     Alert.alert("Attach a receipt", "Choose a source", [
       { text: "Take photo", onPress: () => attachReceipt("camera") },
       { text: "Choose from gallery", onPress: () => attachReceipt("library") },

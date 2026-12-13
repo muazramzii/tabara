@@ -1,6 +1,7 @@
 import { router } from "expo-router";
 import { useMemo, useState } from "react";
-import { Alert, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ScrollView, StyleSheet, Text, View } from "react-native";
+import { Alert } from "../../lib/alert";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SearchBar, Segmented } from "../../components/ui/controls";
 import { EmptyState, ErrorState, TransactionSkeleton } from "../../components/ui/states";
