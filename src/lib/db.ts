@@ -149,6 +149,11 @@ export async function addTransaction(
   if (error) throw error;
 }
 
+// Reloaders of the lists currently open via listenTransactions. Supabase
+// Realtime cannot filter DELETE events, so the user_id-filtered subscription
+// below never hears about a delete; deleteTransaction reloads them instead.
+const openTransactionLists = new Set<() => void>();
+
 export async function deleteTransaction(uid: string, id: string) {
   // The user_id filter is belt-and-braces — RLS already blocks deleting
   // someone else's row, but this makes the intent explicit.
@@ -158,6 +163,7 @@ export async function deleteTransaction(uid: string, id: string) {
     .eq("id", id)
     .eq("user_id", uid);
   if (error) throw error;
+  openTransactionLists.forEach((reload) => reload());
 }
 
 export async function fetchTransactions(uid: string): Promise<Transaction[]> {
@@ -208,6 +214,7 @@ export function listenTransactions(
   };
 
   load();
+  openTransactionLists.add(load);
 
   const channel = supabase
     .channel(`transactions:${uid}:${++channelSeq}`)
@@ -225,6 +232,7 @@ export function listenTransactions(
 
   return () => {
     cancelled = true;
+    openTransactionLists.delete(load);
     supabase.removeChannel(channel);
   };
 }
