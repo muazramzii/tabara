@@ -117,6 +117,19 @@ test("another user's profile is invisible too", async () => {
   assert.equal(await makeSupabaseStore(client, BOB).profile(), null);
 });
 
+test("the profile carries the name the person chose, and only their own", async () => {
+  const db: FakeDb = {
+    transactions: [],
+    profiles: [
+      { id: ALICE, income: 2500, savings_goal: 500, budgets: {}, username: "Alice Tan" },
+      { id: BOB, income: 1, savings_goal: 1, budgets: {}, username: "Bob" },
+    ],
+  };
+  const { client } = makeFakeSupabase(db, { authUser: ALICE });
+  assert.equal((await makeSupabaseStore(client, ALICE).profile())!.name, "Alice Tan");
+  assert.equal(await makeSupabaseStore(client, BOB).profile(), null);
+});
+
 test("a user with no profile row yields null", async () => {
   const { client } = makeFakeSupabase({ transactions: [], profiles: [] }, { authUser: ALICE });
   assert.equal(await makeSupabaseStore(client, ALICE).profile(), null);

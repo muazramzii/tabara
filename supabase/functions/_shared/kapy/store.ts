@@ -81,7 +81,7 @@ export function makeSupabaseStore(
     async profile() {
       const { data, error } = await client
         .from("profiles")
-        .select("income, savings_goal, budgets")
+        .select("income, savings_goal, budgets, username")
         .eq("id", userId)
         .maybeSingle();
       if (error) throw new StoreError(String(error.code ?? "unknown"));

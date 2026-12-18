@@ -60,6 +60,22 @@ export interface Profile {
   incomeSen: Sen;
   savingsGoalSen: Sen;
   budgetsSen: Record<string, Sen>;
+  /** The name the person chose at sign-up. Absent when unset or not a plain name. */
+  name?: string;
+}
+
+// Same rules as the app's validateUsername (src/lib/password.ts): letters,
+// digits, spaces and a few joiners, 2 to 20 characters. Re-checked here
+// because this value goes into a model prompt, and the column can be written
+// by its owner directly, not only through the app's form.
+const NAME_RE = /^[\p{L}\p{N} '._-]+$/u;
+
+/** Returns a safe display name, or null when the value is missing or not a plain name. */
+export function cleanDisplayName(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const name = raw.replace(/ +/g, " ").trim();
+  if (name.length < 2 || name.length > 20 || !NAME_RE.test(name)) return null;
+  return name;
 }
 
 export const EMPTY_PROFILE: Profile = { incomeSen: 0, savingsGoalSen: 0, budgetsSen: {} };
@@ -105,11 +121,15 @@ export function normalizeProfile(row: unknown): Profile {
       if (s > 0) budgetsSen[id] = s;
     }
   }
-  return {
+  const profile: Profile = {
     incomeSen: nonNegative(r.income),
     savingsGoalSen: nonNegative(r.savings_goal),
     budgetsSen,
   };
+  // Only present when usable, so a profile without a name stays exactly as before.
+  const name = cleanDisplayName(r.username);
+  if (name) profile.name = name;
+  return profile;
 }
 
 // ── helpers ─────────────────────────────────────────────────

@@ -177,7 +177,16 @@ export async function runChat(
     return { reply: clarifyText(resolved.needsClarification, asStyle(style)), proposal: null, context };
   }
 
-  const system = buildSystemPrompt({ now: startedAt, style, analysis, resolved });
+  // The profile name lets Kapy answer "what is my name". A failed lookup only
+  // means Kapy does not know it this turn; it must never stop the chat.
+  let userName: string | null = null;
+  try {
+    userName = (await timeout(deps.store.profile(), limits.toolTimeoutMs))?.name ?? null;
+  } catch {
+    userName = null;
+  }
+
+  const system = buildSystemPrompt({ now: startedAt, style, analysis, resolved, userName });
   const tools = toolDeclarations(deps.allowProposals);
   const contents: Content[] = input.history.map((m) => ({ role: m.role, parts: [{ text: m.text }] }));
 

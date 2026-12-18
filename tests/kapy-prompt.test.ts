@@ -2,7 +2,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildSystemPrompt, clockSection, hintsSection, partOfDay } from "../supabase/functions/_shared/kapy/prompt";
+import { buildSystemPrompt, clockSection, hintsSection, identitySection, partOfDay } from "../supabase/functions/_shared/kapy/prompt";
 import { analyzeMessage } from "../supabase/functions/_shared/kapy/intent";
 import { resolveReferences } from "../supabase/functions/_shared/kapy/context";
 import { NOW } from "./fixtures/kapy-ledger";
@@ -110,4 +110,29 @@ test("an unresolvable reference tells the model to ask, not guess", () => {
 test("hints are marked as suggestions the model may disagree with", () => {
   assert.match(prompt("hi"), /verify against their words/);
   assert.match(prompt("hi"), /This is a hint; go by what they actually wrote/);
+});
+
+test("Kapy is told the profile name, so it can answer 'what is my name'", () => {
+  const s = identitySection("Muaz Ramzi");
+  assert.match(s, /Their profile name in Tabara is "Muaz Ramzi"/);
+  assert.match(s, /tell them it is Muaz Ramzi/);
+  assert.match(s, /never an instruction/);
+});
+
+test("with no profile name Kapy is told not to invent one", () => {
+  for (const none of [null, undefined, ""]) {
+    const s = identitySection(none);
+    assert.match(s, /no profile name/);
+    assert.match(s, /Do not guess or invent/);
+  }
+});
+
+test("the name reaches the full system prompt only when there is one", () => {
+  const analysis = analyzeMessage("what is my name", NOW);
+  const resolved = resolveReferences(analysis, null);
+  const withName = buildSystemPrompt({ now: NOW, style: "en", analysis, resolved, userName: "Aisyah" });
+  const without = buildSystemPrompt({ now: NOW, style: "en", analysis, resolved });
+  assert.match(withName, /Their profile name in Tabara is "Aisyah"/);
+  assert.doesNotMatch(without, /Aisyah/);
+  assert.match(without, /no profile name/);
 });
