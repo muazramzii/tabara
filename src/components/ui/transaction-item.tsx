@@ -37,9 +37,14 @@ export function TransactionItem({
         <Text style={styles.title} numberOfLines={1}>
           {title}
         </Text>
-        <Text style={styles.subtitle} numberOfLines={1}>
-          {subtitle}
-        </Text>
+        <View style={styles.subRow}>
+          {!!txn.receiptPath && (
+            <Ionicons name="receipt-outline" size={13} color={theme.muted} accessibilityLabel="Has a receipt photo" />
+          )}
+          <Text style={[styles.subtitle, styles.subText]} numberOfLines={1}>
+            {subtitle}
+          </Text>
+        </View>
       </View>
 
       <Text
@@ -94,5 +99,7 @@ const styles = StyleSheet.create({
   body: { flex: 1 },
   title: { fontSize: theme.size.body, fontWeight: "700", color: theme.text },
   subtitle: { fontSize: theme.size.caption, color: theme.muted, marginTop: 2 },
+  subRow: { flexDirection: "row", alignItems: "center", gap: 4, marginTop: 2 },
+  subText: { flex: 1, marginTop: 0 },
   amount: { fontSize: theme.size.body, fontWeight: "800" },
 });

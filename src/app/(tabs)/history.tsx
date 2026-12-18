@@ -4,6 +4,7 @@ import { Alert, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SearchBar, Segmented } from "../../components/ui/controls";
 import { EmptyState, ErrorState, TransactionSkeleton } from "../../components/ui/states";
+import { ReceiptViewer } from "../../components/ui/receipt-viewer";
 import { TransactionItem } from "../../components/ui/transaction-item";
 import { theme } from "../../constants/theme";
 import { useAuth } from "../../lib/auth-context";
@@ -24,14 +25,19 @@ export default function History() {
 
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("latest");
+  // The receipt photo currently open, if any.
+  const [viewing, setViewing] = useState<string | null>(null);
 
-  // ── unchanged delete logic ───────────────────────────────
+  // ── details: view the receipt, or delete ─────────────────
   const onPress = (t: Transaction) => {
     const c = cat(t.category);
     Alert.alert(
       c?.label ?? t.category,
       `${t.type === "income" ? "+" : "−"}${fmt(t.amount)}${t.note ? `\n${t.note}` : ""}`,
       [
+        ...(t.receiptPath
+          ? [{ text: "View receipt", onPress: () => setViewing(t.receiptPath ?? null) }]
+          : []),
         {
           text: "Delete",
           style: "destructive",
@@ -109,7 +115,7 @@ export default function History() {
           />
         ) : (
           <>
-            <Text style={styles.hint}>Tap a transaction to delete it</Text>
+            <Text style={styles.hint}>Tap a transaction to see its receipt or delete it</Text>
             {groups.map((g) => (
               <View key={g.label} style={{ gap: theme.space.sm }}>
                 <Text style={styles.dayLabel}>{g.label}</Text>
@@ -121,6 +127,8 @@ export default function History() {
           </>
         )}
       </ScrollView>
+
+      <ReceiptViewer path={viewing} onClose={() => setViewing(null)} />
     </View>
   );
 }

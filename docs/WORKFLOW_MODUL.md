@@ -117,7 +117,8 @@ flowchart LR
 | Butang | Fungsi |
 |---|---|
 | Expense / Income | Pilih jenis transaksi |
-| Scan a receipt | Pilih Take photo atau Choose from gallery. AI isi jumlah, kategori, nama kedai dan tarikh |
+| Scan a receipt | Pilih Take photo atau Choose from gallery. Kalau bacaan jelas, transaksi **terus disimpan** dengan gambar resit dilampirkan, dan muncul dalam History. Butang Undo padam semula, View in History buka senarai. Kalau jumlah tak terbaca atau gambar kabur, ia tak disimpan: borang diisi dan kau semak dulu |
+| Attach a photo (Expense sahaja, pilihan) | Ambil gambar atau pilih dari galeri sebagai bukti. Disimpan bersama transaksi. Butang X buang gambar sebelum simpan |
 | When (tarikh) | Today, Yesterday, atau pilih dalam kalendar. Tarikh akan datang tak boleh. Close untuk tutup |
 | Category | Buka senarai kategori. Close untuk tutup |
 | Save transaction / Save income | Simpan ke database, kemudian ke Home |
@@ -127,7 +128,8 @@ flowchart LR
 |---|---|
 | Kotak carian | Cari ikut kategori, nota atau jumlah. Butang X untuk kosongkan |
 | Latest / Needs / Wants | Tapis senarai |
-| Tekan satu transaksi | Pilih Delete (padam terus) atau Cancel |
+| Ikon resit pada baris | Transaksi tu ada gambar resit |
+| Tekan satu transaksi | Pilih View receipt (kalau ada gambar), Delete (padam terus, gambar sekali) atau Cancel |
 
 Tiada fungsi edit. Untuk betulkan transaksi, padam dan masukkan semula.
 
