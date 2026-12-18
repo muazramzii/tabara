@@ -51,8 +51,12 @@ export const INCOME_CATEGORY_IDS: readonly string[] = INCOME_CATEGORIES.map((c) 
 
 export const categoryInfo = (id: string): CategoryInfo | undefined => BY_ID.get(id);
 
+/** The app's balance correction. It moves the balance but is not income or spending. */
+export const ADJUSTMENT_CATEGORY_ID = "balance_adjustment";
+
 /** A readable name for any id, including ones this list does not know. */
-export const categoryLabel = (id: string): string => BY_ID.get(id)?.label ?? id;
+export const categoryLabel = (id: string): string =>
+  id === ADJUSTMENT_CATEGORY_ID ? "Balance adjustment" : BY_ID.get(id)?.label ?? id;
 
 /** Whether `id` may be used for a transaction of this type (as the Add screen enforces). */
 export function isValidCategoryFor(type: "expense" | "income", id: string): boolean {

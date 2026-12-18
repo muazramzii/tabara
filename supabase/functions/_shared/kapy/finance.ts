@@ -10,19 +10,22 @@
 //   earned   income transactions in the period
 //   saved    expense transactions in the "savings" category (set aside, not spent)
 //   spent    every other expense transaction
-//   income   the profile's monthly income + earned          (calendar months)
-//   balance  income - spent - saved
+//   income   max(profile salary, logged salary) + other earned   (calendar months)
+//   balance  every income minus every expense up to the end of the period
 //   budget   max(income - savings goal, 0)
 //   planned savings rate = savings goal / profile income    (what Profile shows)
 //
+// Balance adjustments count toward the balance and nothing else.
+//
 // Two things the app's screens never have to say but Kapy does:
 //   - The profile income is a *monthly* figure. For a week or a custom range it
-//     does not apply, so only logged income counts and `balance` is not offered
-//     (a `netCashFlow` is, with its basis stated).
+//     does not apply, so only logged income counts and no budget is offered
+//     (`balance` and `netCashFlow` still are).
 //   - A past month uses the *current* profile income and goal; the app does not
 //     keep history of them. That is reported as a limitation, not hidden.
 
 import {
+  ADJUSTMENT_CATEGORY_ID,
   categoryInfo,
   categoryLabel,
   INCOME_CATEGORY_IDS,
@@ -160,8 +163,8 @@ export interface PeriodSummary {
   spent: Money;
   saved: Money;
   income: Money;
-  incomeBasis: "profile_monthly_plus_logged_income" | "logged_income_only";
-  /** income - spent - saved. Calendar months only. */
+  incomeBasis: "salary_plan_or_logged_plus_other_income" | "logged_income_only";
+  /** Money in hand at the end of the period, carried across months. */
   balance: Money | null;
   /** earned - spent - saved, whatever the period. */
   netCashFlow: Money;
@@ -193,7 +196,10 @@ export function summarizePeriod(
   profile: Profile | null,
   extraLimitations: string[] = []
 ): PeriodSummary {
-  const txns = all.filter((t) => inPeriod(t, period));
+  const txns = all.filter((t) => inPeriod(t, period) && t.category !== ADJUSTMENT_CATEGORY_ID);
+  const balanceSen = sumSen(
+    all.filter((t) => t.at < period.endMs).map((t) => (t.type === "income" ? t.sen : -t.sen))
+  );
   const limitations = [...extraLimitations];
   if (!profile) limitations.push("profile_unavailable");
   const p = profile ?? EMPTY_PROFILE;
@@ -203,14 +209,16 @@ export function summarizePeriod(
   const spentSen = sumSen(txns.filter(isSpending).map((t) => t.sen));
 
   const calendar = period.isCalendarMonth;
-  const incomeSen = (calendar ? p.incomeSen : 0) + earnedSen;
+  // A recorded salary replaces the planned one, so pay is never counted twice.
+  const salarySen = sumSen(txns.filter((t) => t.type === "income" && t.category === "salary").map((t) => t.sen));
+  const incomeSen = calendar ? Math.max(p.incomeSen, salarySen) + earnedSen - salarySen : earnedSen;
   const netSen = earnedSen - spentSen - savedSen;
 
   if (txns.length === 0) limitations.push("no_transactions_in_period");
   if (!period.complete && period.elapsedDays < period.days) limitations.push("period_still_in_progress");
   if (calendar && p.incomeSen === 0) limitations.push("monthly_income_not_set");
   if (calendar && period.complete && p.incomeSen > 0) limitations.push("past_month_uses_current_profile_income");
-  if (!calendar) limitations.push("monthly_budget_and_balance_not_applicable_to_this_period");
+  if (!calendar) limitations.push("monthly_budget_not_applicable_to_this_period");
 
   // Spending by category (savings excluded), with Needs / Wants split.
   const spendTotals = new Map<string, { sen: Sen; count: number }>();
@@ -285,8 +293,8 @@ export function summarizePeriod(
     spent: money(spentSen),
     saved: money(savedSen),
     income: money(incomeSen),
-    incomeBasis: calendar ? "profile_monthly_plus_logged_income" : "logged_income_only",
-    balance: calendar ? money(incomeSen - spentSen - savedSen) : null,
+    incomeBasis: calendar ? "salary_plan_or_logged_plus_other_income" : "logged_income_only",
+    balance: money(balanceSen),
     netCashFlow: money(netSen),
     budget: budgetSen === null ? null : money(budgetSen),
     remainingBudget: budgetSen === null ? null : money(budgetSen - spentSen),

@@ -3,6 +3,7 @@ import { router } from "expo-router";
 import { Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BalanceCard, Card, ProgressBar, ProgressRow, SectionHeader } from "../../components/ui/cards";
+import { BalanceActions } from "../../components/ui/balance-actions";
 import { QuickActions } from "../../components/ui/controls";
 import { StreakCard } from "../../components/ui/gamification";
 import { FadeInView, PopIn } from "../../components/ui/motion";
@@ -11,8 +12,9 @@ import { TransactionItem } from "../../components/ui/transaction-item";
 import { theme } from "../../constants/theme";
 import { useAuth } from "../../lib/auth-context";
 import { useFinance } from "../../lib/finance-context";
+import { budgetSplit } from "../../lib/derive";
 import { buildAlerts, streak, weekActivity } from "../../lib/insights";
-import { cat, fmt, isThisMonth, monthLabel } from "../../lib/format";
+import { cat, fmt, isThisMonth } from "../../lib/format";
 
 const CAPY = {
   chill: require("../../assets/capy-chill.png"),
@@ -41,7 +43,7 @@ export default function Home() {
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
   const { derived, transactions, profile, loading, error, retry } = useFinance();
-  const { mood, income, spent, saved, balance, savingsGoal } = derived;
+  const { mood, income, earned, spent, saved, savedTotal, balance, savingsGoal } = derived;
   const recent = transactions.slice(0, 4);
   const celebrating = savingsGoal > 0 && saved >= savingsGoal;
   const capy = CAPY[moodKey(spent, derived.budget, saved, savingsGoal)];
@@ -57,9 +59,8 @@ export default function Home() {
   const wantsSpent = expensesMonth
     .filter((t) => cat(t.category)?.type === "wants")
     .reduce((s, t) => s + t.amount, 0);
-  const needsTarget = income * 0.5;
-  const wantsTarget = income * 0.3;
-  const savingsTarget = savingsGoal > 0 ? savingsGoal : income * 0.2;
+  const split = budgetSplit(income, savingsGoal);
+  const savingsTarget = savingsGoal > 0 ? savingsGoal : split.savings;
 
   const savingsPct = savingsTarget > 0 ? Math.min((saved / savingsTarget) * 100, 100) : 0;
   const toSave = Math.max(savingsTarget - saved, 0);
@@ -108,12 +109,14 @@ export default function Home() {
 
       <FadeInView delay={40}>
         <BalanceCard
-          label={`${monthLabel()} balance`}
+          label="Current balance"
           balance={balance}
-          income={income}
+          income={earned}
           expense={spent}
         />
       </FadeInView>
+
+      <BalanceActions />
 
       {/* The habit hook — placed high because that's what makes it work. */}
       <FadeInView delay={70}>
@@ -155,7 +158,7 @@ export default function Home() {
         <Card style={styles.pairCard}>
           <Text style={styles.pairTitle}>Total Savings</Text>
           <Text style={styles.pairValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
-            {fmt(saved)}
+            {fmt(savedTotal)}
           </Text>
 
           {savingsTarget > 0 ? (
@@ -164,7 +167,7 @@ export default function Home() {
                 <ProgressBar pct={savingsPct} color={theme.accent} />
               </View>
               <Text style={styles.pairHint} numberOfLines={1}>
-                {toSave > 0 ? `To save: ${fmt(toSave)}` : "Goal reached 🎉"}
+                {toSave > 0 ? `This month: ${fmt(toSave)} to go` : "Goal reached 🎉"}
               </Text>
             </>
           ) : (
@@ -181,19 +184,19 @@ export default function Home() {
           {income > 0 ? (
             <View style={{ marginTop: theme.space.md }}>
               <ProgressRow
-                label="Needs (50%)"
+                label={`Needs (${split.needsPct}%)`}
                 spent={needsSpent}
-                target={needsTarget}
+                target={split.needs}
                 color={theme.info}
               />
               <ProgressRow
-                label="Wants (30%)"
+                label={`Wants (${split.wantsPct}%)`}
                 spent={wantsSpent}
-                target={wantsTarget}
+                target={split.wants}
                 color={theme.peach}
               />
               <ProgressRow
-                label="Savings (20%)"
+                label={`Savings (${split.savingsPct}%)`}
                 spent={saved}
                 target={savingsTarget}
                 color={theme.accent}

@@ -155,11 +155,13 @@ export async function addTransaction(
     date: (txn.date ?? new Date()).toISOString(),
   });
   if (error) throw toSafeError(error);
+  openTransactionLists.forEach((reload) => reload());
 }
 
 // Reloaders of the lists currently open via listenTransactions. Supabase
 // Realtime cannot filter DELETE events, so the user_id-filtered subscription
-// below never hears about a delete; deleteTransaction reloads them instead.
+// below never hears about a delete; deleteTransaction reloads them instead,
+// and addTransaction does too so a save never waits on Realtime.
 const openTransactionLists = new Set<() => void>();
 
 export async function deleteTransaction(uid: string, id: string) {
@@ -174,15 +176,26 @@ export async function deleteTransaction(uid: string, id: string) {
   openTransactionLists.forEach((reload) => reload());
 }
 
-export async function fetchTransactions(uid: string): Promise<Transaction[]> {
-  const { data, error } = await supabase
-    .from("transactions")
-    .select("id, amount, type, category, note, date")
-    .eq("user_id", uid)
-    .order("date", { ascending: false });
+// The server returns at most 1000 rows per request. The balance is a sum over
+// the whole history, so every page has to be read.
+const PAGE_SIZE = 1000;
 
-  if (error) throw toSafeError(error);
-  return (data ?? []).map((row) => toTransaction(row as TransactionRow));
+export async function fetchTransactions(uid: string): Promise<Transaction[]> {
+  const rows: TransactionRow[] = [];
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const { data, error } = await supabase
+      .from("transactions")
+      .select("id, amount, type, category, note, date")
+      .eq("user_id", uid)
+      .order("date", { ascending: false })
+      .order("id", { ascending: false })
+      .range(from, from + PAGE_SIZE - 1);
+
+    if (error) throw toSafeError(error);
+    rows.push(...((data ?? []) as TransactionRow[]));
+    if ((data?.length ?? 0) < PAGE_SIZE) break;
+  }
+  return rows.map(toTransaction);
 }
 
 // Realtime rejects `.on()` on a channel that has already been subscribed, and

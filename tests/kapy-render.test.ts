@@ -44,7 +44,7 @@ test("failure texts are plain and carry no figures", () => {
 test("fallback: a summary is described with the server's own formatted figures", async () => {
   const lines = describeResult(await result({ name: "get_financial_summary", period: { kind: "this_month" } }), "en");
   const text = lines.join("\n");
-  for (const f of ["November 2026", "RM 341.55", "RM 300.00", "RM 3,000.00", "RM 4,858.45", "Groceries RM 150.55"]) assert.ok(text.includes(f), `${f} in:\n${text}`);
+  for (const f of ["November 2026", "RM 341.55", "RM 300.00", "RM 3,000.00", "RM 1,958.45", "Groceries RM 150.55"]) assert.ok(text.includes(f), `${f} in:\n${text}`);
 });
 
 test("fallback: each kind of result can be described", async () => {
@@ -53,7 +53,7 @@ test("fallback: each kind of result can be described", async () => {
     ["top categories", { name: "get_category_spending", period: { kind: "this_month" }, category: null }, /Groceries RM 150\.55/],
     ["comparison", { name: "compare_periods", a: { kind: "last_month" }, b: { kind: "this_month" } }, /RM 300\.00[\s\S]*RM 341\.55[\s\S]*RM 41\.55/],
     ["trend", { name: "get_spending_trend", months: 3 }, /September 2026[\s\S]*October 2026[\s\S]*month in progress/],
-    ["budget", { name: "get_budget_status", period: { kind: "this_month" } }, /RM 5,000\.00/],
+    ["budget", { name: "get_budget_status", period: { kind: "this_month" } }, /RM 2,500\.00/],
     ["affordability", { name: "check_savings_affordability", amountSen: 50000 }, /comfortable/],
     ["transactions", { name: "get_transactions", period: { kind: "this_month" }, category: null, type: null, limit: 2 }, /2026-11-20: RM 20\.01/],
     ["knowledge", { name: "search_financial_knowledge", query: "emergency fund" }, /emergency fund/i],
@@ -68,7 +68,7 @@ test("fallback in Malay", async () => {
   const text = fallbackFromResults([await result({ name: "get_financial_summary", period: { kind: "this_month" } })], "ms")!;
   assert.match(text, /angka sebenar/);
   assert.match(text, /belanja RM 341\.55/);
-  assert.match(text, /Baki: RM 4,858\.45/);
+  assert.match(text, /Baki: RM 1,958\.45/);
 });
 
 test("fallback uses only the latest results, and is null when there is nothing", async () => {

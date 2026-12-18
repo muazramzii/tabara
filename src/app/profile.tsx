@@ -27,6 +27,7 @@ import {
   type UserProfile,
 } from "../lib/db";
 import { useFinance } from "../lib/finance-context";
+import { deriveTotals } from "../lib/derive";
 import { fmt, isThisMonth } from "../lib/format";
 import { USERNAME_MAX, validateUsername } from "../lib/password";
 import { supabase } from "../lib/supabase";
@@ -114,9 +115,7 @@ export default function Profile() {
     setGoal(String(profile.savingsGoal ?? ""));
   }, [profile]);
 
-  const spent = transactions
-    .filter((t) => t.type === "expense" && t.category !== "savings" && isThisMonth(t.date))
-    .reduce((s, t) => s + t.amount, 0);
+  const { spent } = deriveTotals(transactions, profile);
   const inc = profile?.income ?? 0;
   const sg = profile?.savingsGoal ?? 0;
   const savingsRate = inc > 0 ? Math.round((sg / inc) * 100) : 0;

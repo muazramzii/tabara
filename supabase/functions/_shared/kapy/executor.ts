@@ -54,7 +54,9 @@ export interface ToolOutcome {
   storeError?: string;
 }
 
-const DAY_MS = 86_400_000;
+// The balance carries across months, so every read starts at the beginning.
+// The database rejects dates before this (transactions_date_range_chk).
+const HISTORY_START = "2000-01-01T00:00:00.000Z";
 const MAX_NOTE_SHOWN = 40;
 
 const UNAVAILABLE = {
@@ -65,28 +67,17 @@ const UNAVAILABLE = {
 };
 
 async function load(store: FinanceStore, periods: ResolvedPeriod[]) {
-  const start = Math.min(...periods.map((p) => p.startMs));
   const end = Math.max(...periods.map((p) => p.endMs));
-  // Adjacent or overlapping periods share one query; far-apart ones do not drag in everything between.
-  const ranges =
-    end - start <= 400 * DAY_MS
-      ? [{ startUtc: new Date(start).toISOString(), endUtc: new Date(end).toISOString() }]
-      : periods.map((p) => ({ startUtc: p.startUtc, endUtc: p.endUtc }));
 
   // Read together. Promise.all also handles a failure in either read: starting
   // one read and awaiting the other later would leave the first one's rejection
   // unhandled if the second failed first, which can take the whole worker down.
-  const [profile, outs] = await Promise.all([
+  const [profile, out] = await Promise.all([
     store.profile(),
-    Promise.all(ranges.map((r) => store.transactions(r))),
+    store.transactions({ startUtc: HISTORY_START, endUtc: new Date(end).toISOString() }),
   ]);
-  const rows: unknown[] = outs.flatMap((o) => o.rows);
-  const truncated = outs.some((o) => o.truncated);
-  const { txns, dropped } = normalizeRows(rows);
-  // Overlapping ranges would double-count: keep each row once.
-  const seen = new Set<string>();
-  const unique = txns.filter((t) => !t.id || (seen.has(t.id) ? false : (seen.add(t.id), true)));
-  return { txns: unique as Txn[], profile: profile as Profile | null, truncated, dropped };
+  const { txns, dropped } = normalizeRows(out.rows);
+  return { txns: txns as Txn[], profile: profile as Profile | null, truncated: out.truncated, dropped };
 }
 
 const noteLimitations = (truncated: boolean, dropped: number): string[] => [

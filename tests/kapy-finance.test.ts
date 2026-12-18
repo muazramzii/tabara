@@ -84,23 +84,23 @@ test("November: income, spending, savings", () => {
   assert.equal(nov.earned.formatted, "RM 3,000.00");
   assert.equal(nov.spent.formatted, "RM 341.55");
   assert.equal(nov.saved.formatted, "RM 300.00");
-  assert.equal(nov.income.formatted, "RM 5,500.00"); // 2500 profile + 3000 earned
-  assert.equal(nov.incomeBasis, "profile_monthly_plus_logged_income");
+  assert.equal(nov.income.formatted, "RM 3,000.00"); // the recorded salary replaces the 2500 planned
+  assert.equal(nov.incomeBasis, "salary_plan_or_logged_plus_other_income");
   assert.equal(nov.transactionCount, 9); // 8 in November + the 00:00 MYT boundary row
 });
 
 test("November: balance, budget, remaining — the app's own definitions", () => {
-  assert.equal(nov.balance!.formatted, "RM 4,858.45"); // 5500 - 341.55 - 300
-  assert.equal(nov.budget!.formatted, "RM 5,000.00"); // 5500 - 500
-  assert.equal(nov.remainingBudget!.formatted, "RM 4,658.45");
+  assert.equal(nov.balance!.formatted, "RM 1,958.45"); // all in 3500 - all out 1541.55
+  assert.equal(nov.budget!.formatted, "RM 2,500.00"); // 3000 - 500
+  assert.equal(nov.remainingBudget!.formatted, "RM 2,158.45");
   assert.equal(nov.overBudgetBy, null);
-  assert.equal(nov.budgetUsedPercent, 6.8); // 341.55 / 5000
+  assert.equal(nov.budgetUsedPercent, 13.7); // 341.55 / 2500
   assert.equal(nov.netCashFlow.formatted, "RM 2,358.45"); // 3000 - 341.55 - 300
 });
 
 test("November: savings rates distinguish the goal from what was actually saved", () => {
   assert.equal(nov.plannedSavingsRatePercent, 20); // goal 500 / profile income 2500
-  assert.equal(nov.actualSavingsRatePercent, 5.5); // 300 / 5500
+  assert.equal(nov.actualSavingsRatePercent, 10); // 300 / 3000
 });
 
 test("November: Needs / Wants split, and it adds up", () => {
@@ -166,7 +166,7 @@ test("October: complete month figures", () => {
   assert.equal(oct.saved.formatted, "RM 400.00");
   assert.equal(oct.earned.formatted, "RM 500.00");
   assert.equal(oct.income.formatted, "RM 3,000.00"); // 2500 + 500
-  assert.equal(oct.balance!.formatted, "RM 2,300.00"); // 3000 - 300 - 400
+  assert.equal(oct.balance!.formatted, "-RM 400.00"); // Sep and Oct: 500 in, 900 out
   assert.equal(oct.period.complete, true);
   assert.equal(oct.averageDailySpend!.formatted, "RM 9.68"); // 300 / 31 = 9.677
   assert.equal(oct.projection.available, false);
@@ -256,7 +256,7 @@ test("a category with nothing in it is zero, not an error", () => {
 test("budget report: overall and per category, worst first", () => {
   const b = budgetReport(txns, period({ kind: "this_month" }), profile);
   assert.equal(b.available, true);
-  assert.equal(b.overall!.budget.formatted, "RM 5,000.00");
+  assert.equal(b.overall!.budget.formatted, "RM 2,500.00");
   assert.equal(b.overall!.status, "ok");
   assert.deepEqual(
     b.categories.map((c) => [c.category, c.status, c.usedPercent]),
@@ -285,16 +285,16 @@ test("budgets for a non-month period are unavailable, not invented", () => {
 
 // ── a week ──────────────────────────────────────────────────
 
-test("this week: no monthly balance or budget; net cash flow instead", () => {
+test("this week: no monthly budget; balance and net cash flow instead", () => {
   const w = summarizePeriod(txns, period({ kind: "this_week" }), profile);
   assert.equal(w.spent.formatted, "RM 20.01");
   assert.equal(w.earned.formatted, "RM 0.00");
   assert.equal(w.incomeBasis, "logged_income_only");
-  assert.equal(w.balance, null);
+  assert.equal(w.balance!.formatted, "RM 1,958.45");
   assert.equal(w.budget, null);
   assert.equal(w.netCashFlow.formatted, "-RM 20.01");
   assert.deepEqual(w.projection, { available: false, reason: "not_a_calendar_month" });
-  assert.ok(w.limitations.includes("monthly_budget_and_balance_not_applicable_to_this_period"));
+  assert.ok(w.limitations.includes("monthly_budget_not_applicable_to_this_period"));
 });
 
 test("last week picks up the salary and the savings transfer", () => {
@@ -386,22 +386,22 @@ test("small movements are called flat", () => {
 
 test("can I save RM500 this month? — comfortable", () => {
   const a = affordability(nov, toSen(500)!);
-  assert.equal(a.balanceNow!.formatted, "RM 4,858.45");
-  assert.equal(a.balanceAfterSaving!.formatted, "RM 4,358.45");
+  assert.equal(a.balanceNow!.formatted, "RM 1,958.45");
+  assert.equal(a.balanceAfterSaving!.formatted, "RM 1,458.45");
   assert.equal(a.projectedRemainingSpend!.formatted, "RM 124.20");
-  assert.equal(a.balanceAfterSavingAndProjectedSpend!.formatted, "RM 4,234.25");
+  assert.equal(a.balanceAfterSavingAndProjectedSpend!.formatted, "RM 1,334.25");
   assert.equal(a.verdict, "comfortable");
 });
 
 test("saving nearly everything is 'tight': it fits today but not the rest of the month", () => {
-  const a = affordability(nov, toSen(4800)!);
+  const a = affordability(nov, toSen(1900)!);
   assert.equal(a.balanceAfterSaving!.formatted, "RM 58.45");
   assert.equal(a.balanceAfterSavingAndProjectedSpend!.formatted, "-RM 65.75");
   assert.equal(a.verdict, "tight");
 });
 
 test("saving more than the balance is not affordable", () => {
-  const a = affordability(nov, toSen(5000)!);
+  const a = affordability(nov, toSen(2100)!);
   assert.equal(a.balanceAfterSaving!.formatted, "-RM 141.55");
   assert.equal(a.verdict, "not_affordable");
 });

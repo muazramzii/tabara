@@ -10,6 +10,7 @@ import { CountUp, PopIn } from "../../components/ui/motion";
 import { EmptyState, Skeleton } from "../../components/ui/states";
 import { colorForCategory, theme } from "../../constants/theme";
 import { useFinance } from "../../lib/finance-context";
+import { isAdjustment } from "../../lib/derive";
 import {
   byCategory,
   cat,
@@ -46,6 +47,7 @@ export default function Insights() {
     (t) =>
       t.type === "expense" &&
       t.category !== "savings" &&
+      !isAdjustment(t) &&
       isSameMonth(t.date, selectedMonth)
   );
   const total = expenses.reduce((s, t) => s + t.amount, 0);

@@ -56,6 +56,19 @@ export const INCOME_CATEGORIES: Category[] = [
  */
 export const ALL_CATEGORIES: Category[] = [...CATEGORIES, ...INCOME_CATEGORIES];
 
+/**
+ * The entry written when someone corrects their balance. Deliberately in none
+ * of the lists above: it cannot be picked by hand or proposed by Kapy, and it
+ * counts toward the balance only, never as income or spending.
+ */
+export const ADJUSTMENT_CATEGORY_ID = "balance_adjustment";
+export const ADJUSTMENT_CATEGORY: Category = {
+  id: ADJUSTMENT_CATEGORY_ID,
+  label: "Balance adjustment",
+  icon: "swap-vertical-outline",
+  type: "income",
+};
+
 /** The list to show for a given transaction type. */
 export const categoriesFor = (type: "expense" | "income") =>
   type === "income" ? INCOME_CATEGORIES : CATEGORIES;

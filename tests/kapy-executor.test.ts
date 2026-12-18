@@ -29,7 +29,7 @@ test("summary: the November figures from the hand-computed ledger", async () => 
   assert.equal(s.spent.formatted, "RM 341.55");
   assert.equal(s.saved.formatted, "RM 300.00");
   assert.equal(s.earned.formatted, "RM 3,000.00");
-  assert.equal(s.balance.formatted, "RM 4,858.45");
+  assert.equal(s.balance.formatted, "RM 1,958.45");
   assert.equal(s.period.label, "November 2026");
   assert.equal(get(out.result, "tool"), "get_financial_summary");
   assert.equal(get(out.result, "asOf"), "2026-11-22");
@@ -76,12 +76,12 @@ test("comparison loads both months in one query and reports the change", async (
   assert.equal(fake.log.filter((q) => q.table === "transactions").length, 1);
 });
 
-test("two periods far apart are read separately rather than dragging in everything between", async () => {
+test("the balance needs the whole history, so periods far apart share one read", async () => {
   const { fake } = await run({ name: "compare_periods", a: { kind: "month", year: 2024, month: 1 }, b: { kind: "this_month" } });
-  assert.equal(fake.log.filter((q) => q.table === "transactions").length, 2);
+  assert.equal(fake.log.filter((q) => q.table === "transactions").length, 1);
 });
 
-test("a row inside two overlapping reads is counted once", async () => {
+test("comparing a period with itself shows no change", async () => {
   const { out } = await run({ name: "compare_periods", a: { kind: "this_month" }, b: { kind: "this_month" } });
   assert.equal(get(out.result, "comparison.change.spent.amount.formatted"), "RM 0.00");
   assert.equal(get(out.result, "comparison.earlier.spent.formatted"), "RM 341.55");
@@ -104,7 +104,7 @@ test("budget status for the month", async () => {
 test("affordability for saving RM500 this month", async () => {
   const { out } = await run({ name: "check_savings_affordability", amountSen: 50000 });
   assert.equal(get(out.result, "affordability.verdict"), "comfortable");
-  assert.equal(get(out.result, "affordability.balanceAfterSaving.formatted"), "RM 4,358.45");
+  assert.equal(get(out.result, "affordability.balanceAfterSaving.formatted"), "RM 1,458.45");
 });
 
 // ── transactions: untrusted text ────────────────────────────

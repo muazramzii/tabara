@@ -5,7 +5,7 @@
 // is the single source. Pure formatting only; no data access, no business
 // rules beyond what the screens were already doing.
 
-import { ALL_CATEGORIES } from "../constants/categories";
+import { ADJUSTMENT_CATEGORY, ALL_CATEGORIES } from "../constants/categories";
 import type { Transaction } from "./db";
 
 /** "RM 22.85" */
@@ -24,7 +24,8 @@ export const fmtDateShort = (d: Date) =>
   d.toLocaleDateString("en-MY", { month: "short", day: "numeric" });
 
 /** Looks up a category across both expense and income lists. */
-export const cat = (id: string) => ALL_CATEGORIES.find((c) => c.id === id);
+export const cat = (id: string) =>
+  id === ADJUSTMENT_CATEGORY.id ? ADJUSTMENT_CATEGORY : ALL_CATEGORIES.find((c) => c.id === id);
 
 export const isSameMonth = (d: Date, ref: Date) =>
   d.getMonth() === ref.getMonth() && d.getFullYear() === ref.getFullYear();

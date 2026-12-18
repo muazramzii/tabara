@@ -71,14 +71,14 @@ export default function Add() {
       setNote("");
 
       // Saving used to navigate away in silence. That is fine when the entry
-      // lands in the current month — you see the balance move. When it does
-      // not, the app looked like it had ignored you, so say where it went.
+      // lands in the current month — you see the month's figures move. When it
+      // does not, only the balance changes, so say where the entry went.
       if (!isThisMonth(date)) {
         Alert.alert(
           "Saved to " + monthLabel(date),
-          `RM ${amt.toFixed(2)} was recorded on ${fmtDate(date)}. Your ` +
-            `${monthLabel(new Date())} totals are unchanged — open History and ` +
-            `switch month to see it.`,
+          `RM ${amt.toFixed(2)} was recorded on ${fmtDate(date)}. It counts toward ` +
+            `your balance, but not toward your ${monthLabel(new Date())} totals. ` +
+            `You can see it in History.`,
           [{ text: "OK", onPress: () => router.navigate("/(tabs)") }]
         );
         return;
@@ -132,14 +132,13 @@ export default function Add() {
       if (r.date) setDate(r.date);
 
       // An old receipt is the case most likely to confuse someone: it saves
-      // correctly, but every total on Home covers the current month only, so
-      // the balance appears not to move at all. Lead with that rather than
-      // leaving it to be noticed in the date field.
+      // correctly and changes the balance, but not this month's figures. Lead
+      // with that rather than leaving it to be noticed in the date field.
       if (r.date && !isThisMonth(r.date)) {
         Alert.alert(
           "This receipt isn't from this month",
           `It's dated ${fmtDate(r.date)}, so saving it now files it under ` +
-            `${monthLabel(r.date)} — your ${monthLabel(new Date())} balance won't change.\n\n` +
+            `${monthLabel(r.date)} — your ${monthLabel(new Date())} spending won't change.\n\n` +
             `If that's wrong, tap the date below and set it yourself before saving.`
         );
       } else {

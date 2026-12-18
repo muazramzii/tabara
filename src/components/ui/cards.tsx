@@ -87,7 +87,7 @@ export function BalanceCard({
         <View style={styles.heroItem}>
           <Ionicons name="arrow-down-circle" size={18} color={theme.incomeSoft} />
           <View style={{ flex: 1 }}>
-            <Text style={styles.heroItemLabel}>Income</Text>
+            <Text style={styles.heroItemLabel}>Income this month</Text>
             <Text style={styles.heroItemValue} numberOfLines={1}>
               {fmt(income)}
             </Text>
@@ -99,7 +99,7 @@ export function BalanceCard({
         <View style={styles.heroItem}>
           <Ionicons name="arrow-up-circle" size={18} color={theme.expenseSoft} />
           <View style={{ flex: 1 }}>
-            <Text style={styles.heroItemLabel}>Expense</Text>
+            <Text style={styles.heroItemLabel}>Spent this month</Text>
             <Text style={styles.heroItemValue} numberOfLines={1}>
               {fmt(expense)}
             </Text>

@@ -8,7 +8,8 @@
 import type { Ionicons } from "@expo/vector-icons";
 import { ALL_CATEGORIES } from "../constants/categories";
 import type { Transaction, UserProfile } from "./db";
-import { cat, isThisMonth } from "./format";
+import { cat, isThisMonth } from "./format";
+import { deriveTotals, isAdjustment } from "./derive";
 
 export type Alert = {
   id: string;
@@ -30,27 +31,15 @@ export function buildAlerts(
   profile: UserProfile | null
 ): Alert[] {
   const alerts: Alert[] = [];
-  const baseIncome = profile?.income ?? 0;
-  const goal = profile?.savingsGoal ?? 0;
   const budgets = profile?.budgets ?? {};
 
-  const thisMonth = transactions.filter((t) => isThisMonth(t.date));
-  const expenses = thisMonth.filter((t) => t.type === "expense");
-
-  // Same split as finance-context: income transactions count toward what came
-  // in, and savings transfers are set aside rather than treated as spending.
-  const earned = thisMonth
-    .filter((t) => t.type === "income")
-    .reduce((s, t) => s + t.amount, 0);
-  const savedExplicit = expenses
-    .filter((t) => t.category === "savings")
-    .reduce((s, t) => s + t.amount, 0);
-  const spent = expenses
-    .filter((t) => t.category !== "savings")
-    .reduce((s, t) => s + t.amount, 0);
+  const expenses = transactions.filter(
+    (t) => isThisMonth(t.date) && t.type === "expense" && !isAdjustment(t)
+  );
   const latest = transactions[0]?.date ?? new Date();
 
-  const income = baseIncome + earned;
+  // The same figures Home shows, from the same function.
+  const { income, budget, spent, saved, savingsGoal: goal } = deriveTotals(transactions, profile);
 
   // No income set — the app can't compute a budget without it.
   if (income <= 0) {
@@ -64,11 +53,7 @@ export function buildAlerts(
     });
   }
 
-  const budget = Math.max(income - goal, 0);
-
   if (budget > 0) {
-    const saved = savedExplicit;
-
     if (goal > 0 && saved >= goal) {
       alerts.push({
         id: "goal-hit",
@@ -144,7 +129,9 @@ const dayKey = (d: Date) =>
  * A streak survives until you miss a whole day: if you logged yesterday but
  * not yet today, it still stands and is flagged `atRisk`.
  */
-export function streak(transactions: Transaction[]): Streak {
+export function streak(all: Transaction[]): Streak {
+  // Correcting a balance is not a day of logging.
+  const transactions = all.filter((t) => !isAdjustment(t));
   if (transactions.length === 0) {
     return { current: 0, best: 0, atRisk: false, loggedToday: false };
   }
@@ -211,7 +198,7 @@ export type DayActivity = {
  * it can't drift from what's actually recorded.
  */
 export function weekActivity(transactions: Transaction[]): DayActivity[] {
-  const days = new Set(transactions.map((t) => dayKey(t.date)));
+  const days = new Set(transactions.filter((t) => !isAdjustment(t)).map((t) => dayKey(t.date)));
 
   const today = new Date();
   const todayKey = dayKey(today);
@@ -254,9 +241,10 @@ export type Achievement = {
  * they can never disagree with the transactions they describe.
  */
 export function achievements(
-  transactions: Transaction[],
+  all: Transaction[],
   profile: UserProfile | null
 ): Achievement[] {
+  const transactions = all.filter((t) => !isAdjustment(t));
   const count = transactions.length;
   const s = streak(transactions);
   const goal = profile?.savingsGoal ?? 0;
@@ -332,9 +320,10 @@ const MAX_LEVEL = 50;
  * real usage — no stored counter, so it can never drift from reality.
  */
 export function progression(
-  transactions: Transaction[],
+  all: Transaction[],
   profile: UserProfile | null
 ): Progression {
+  const transactions = all.filter((t) => !isAdjustment(t));
   const logged = transactions.length * 10;
   const budgetsSet = Object.keys(profile?.budgets ?? {}).length * 15;
   const goalSet = (profile?.savingsGoal ?? 0) > 0 ? 50 : 0;

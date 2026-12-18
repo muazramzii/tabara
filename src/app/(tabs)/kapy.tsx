@@ -13,6 +13,7 @@ import {
   Text,
   TextInput,
   View,
+  type ScrollViewInstance
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ProgressBar } from "../../components/ui/cards";
@@ -21,6 +22,7 @@ import { RichText } from "../../components/ui/rich-text";
 import { TAB_BAR_HEIGHT, theme } from "../../constants/theme";
 import { askKapy, confirmKapyTransaction, scanReceipt } from "../../lib/ai";
 import { useFinance } from "../../lib/finance-context";
+import { cat, fmt, isThisMonth } from "../../lib/format";
 import {
   addReply,
   canCancel,
@@ -29,7 +31,6 @@ import {
   type ChatMessage,
   type ProposalCard,
 } from "../../lib/kapy-chat";
-import { cat, fmt, isThisMonth } from "../../lib/format";
 
 const capyAvatar = require("../../assets/capy-chill.png");
 
@@ -113,7 +114,7 @@ export default function Kapy() {
   ]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
 
   // What the server asked us to remember about the conversation (which period
   // and category it was about). Opaque to this screen: it is handed back as it
@@ -291,9 +292,11 @@ export default function Kapy() {
       // stayed put and the keyboard covered it. Leaving behavior undefined
       // meant this component did nothing at all on Android.
       behavior="padding"
-      // The composer sits above the tab bar, and the keyboard covers both.
-      // Without this offset it lifts by the wrong amount and leaves a gap.
-      keyboardVerticalOffset={TAB_BAR_HEIGHT}
+      // This screen already stops at the top of the tab bar, so on iOS the
+      // overlap with the keyboard is measured correctly without an offset;
+      // adding the tab bar height left a gap of that size above the keyboard.
+      // Android keeps the offset it had: not re-checked on a device.
+      keyboardVerticalOffset={Platform.OS === "ios" ? 0 : TAB_BAR_HEIGHT}
     >
       {/* Header */}
       <View style={[styles.header, { paddingTop: insets.top + theme.space.sm }]}>
@@ -510,7 +513,9 @@ const styles = StyleSheet.create({
   typing: { flexDirection: "row", alignItems: "center", gap: theme.space.sm },
   typingText: { fontSize: theme.size.label, color: theme.muted },
 
-  chipsScroll: { maxHeight: 50, flexGrow: 0 },
+  // flexShrink 0: otherwise the open keyboard squashes the chips until their
+  // labels are clipped away.
+  chipsScroll: { maxHeight: 50, flexGrow: 0, flexShrink: 0 },
   chips: { paddingHorizontal: theme.space.md, paddingBottom: theme.space.sm, gap: theme.space.sm },
   chip: {
     backgroundColor: theme.card,
