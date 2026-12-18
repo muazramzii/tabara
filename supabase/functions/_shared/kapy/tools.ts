@@ -30,6 +30,7 @@ import { toSen, type Sen } from "./money.ts";
 import { parsePeriodSpec, type PeriodSpec } from "./period.ts";
 import { sanitizeText } from "../sanitize.ts";
 import { validateDateString } from "../date.ts";
+import { cleanPlaceText, MAX_PLACE_WHAT, MAX_PLACE_WHERE } from "./places.ts";
 
 export const TOOL_NAMES = [
   "get_financial_summary",
@@ -41,6 +42,7 @@ export const TOOL_NAMES = [
   "check_savings_affordability",
   "search_financial_knowledge",
   "propose_transaction",
+  "find_places",
 ] as const;
 export type ToolName = (typeof TOOL_NAMES)[number];
 
@@ -58,6 +60,7 @@ export type ValidatedCall =
   | { name: "get_budget_status"; period: PeriodSpec }
   | { name: "check_savings_affordability"; amountSen: Sen }
   | { name: "search_financial_knowledge"; query: string }
+  | { name: "find_places"; what: string; where: string | null }
   | {
       name: "propose_transaction";
       amountSen: Sen;
@@ -92,7 +95,7 @@ const PERIOD_SCHEMA = {
   required: ["kind"],
 };
 
-export function toolDeclarations(allowProposals: boolean) {
+export function toolDeclarations(allowProposals: boolean, allowLinks = false) {
   const declarations: unknown[] = [
     {
       name: "get_financial_summary",
@@ -157,6 +160,26 @@ export function toolDeclarations(allowProposals: boolean) {
       parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
     },
   ];
+
+  if (allowLinks) {
+    declarations.push({
+      name: "find_places",
+      description:
+        "Show the user an 'Open in Maps' button that searches Google Maps for places anywhere in Malaysia, such as cheap food, a clinic or a petrol station. " +
+        "Use when they ask where to eat, shop or go. This returns NO place names, prices or opening hours, so you must not name, recommend or describe any specific shop yourself.",
+      parameters: {
+        type: "object",
+        properties: {
+          what: { type: "string", description: "What to look for, short, in the user's words, e.g. 'makanan murah', 'nasi lemak', 'klinik 24 jam'." },
+          where: {
+            type: "string",
+            description: "The town, city, area or state in Malaysia the user named, e.g. 'Kuala Terengganu', 'Georgetown Penang'. Omit it if they named none: the search then runs around where they are.",
+          },
+        },
+        required: ["what"],
+      },
+    });
+  }
 
   if (allowProposals) {
     declarations.push({
@@ -270,6 +293,17 @@ export function validateToolCall(name: unknown, args: unknown, hints: Resolved |
       if (typeof a.query !== "string") return { ok: false, error: "invalid_query" };
       const q = a.query.trim().slice(0, MAX_QUERY);
       return q.length === 0 ? { ok: false, error: "invalid_query" } : { ok: true, call: { name: "search_financial_knowledge", query: q } };
+    }
+
+    case "find_places": {
+      const what = cleanPlaceText(a.what, MAX_PLACE_WHAT);
+      if (!what) return { ok: false, error: "invalid_place_query" };
+      let where: string | null = null;
+      if (a.where !== undefined && a.where !== null && a.where !== "") {
+        where = cleanPlaceText(a.where, MAX_PLACE_WHERE);
+        if (!where) return { ok: false, error: "invalid_place_area" };
+      }
+      return { ok: true, call: { name: "find_places", what, where } };
     }
 
     case "propose_transaction": {

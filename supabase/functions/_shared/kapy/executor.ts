@@ -30,6 +30,7 @@ import {
 } from "./finance.ts";
 import { searchKnowledge } from "./knowledge.ts";
 import { money } from "./money.ts";
+import { buildPlaceLink, type PlaceLink } from "./places.ts";
 import { mustResolve, mytParts, recentMonthSpecs, type ResolvedPeriod } from "./period.ts";
 import { StoreError, type FinanceStore } from "./store.ts";
 import type { ValidatedCall } from "./tools.ts";
@@ -48,6 +49,8 @@ export interface ToolOutcome {
   result: Record<string, unknown>;
   /** Present only for a successful propose_transaction. */
   proposal?: Proposal;
+  /** Present only for a successful find_places: the button the app shows. */
+  link?: PlaceLink;
   /** The read could not be completed in full. */
   truncated?: boolean;
   /** A database/store failure, for telemetry. */
@@ -231,6 +234,23 @@ export async function executeTool(call: ValidatedCall, deps: ExecDeps): Promise<
               figures: h.figures,
               officialPointers: h.officialPointers,
             })),
+          },
+        };
+      }
+
+      case "find_places": {
+        const { searchedFor, ...link } = buildPlaceLink(call.what, call.where);
+        return {
+          ok: true,
+          link,
+          result: {
+            ok: true,
+            tool: call.name,
+            status: "button_shown",
+            searchedFor,
+            message:
+              "The app is now showing the user an 'Open in Maps' button for this search. You have NO list of places, prices or opening hours, so do not name, recommend or describe any specific shop and do not quote a price. " +
+              "Tell them in one or two short sentences to tap the button. For cheap food you may suggest sorting the results by price or rating in Maps.",
           },
         };
       }

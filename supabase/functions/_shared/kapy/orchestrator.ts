@@ -30,6 +30,7 @@ import {
   type KapyContext,
 } from "./context.ts";
 import { executeTool, type ToolOutcome } from "./executor.ts";
+import type { PlaceLink } from "./places.ts";
 import { checkGrounding, claimsRecorded, collectTruth, type Truth } from "./grounding.ts";
 import type { Content, ModelTurn, Part } from "./gemini.ts";
 import { analyzeMessage } from "./intent.ts";
@@ -118,6 +119,8 @@ export interface OrchestratorDeps {
   uuid: () => string;
   /** False for an older app without the confirmation card. */
   allowProposals: boolean;
+  /** True when the app can show an "Open in Maps" button. Absent means false. */
+  allowLinks?: boolean;
   limits?: Partial<Limits>;
 }
 
@@ -125,6 +128,8 @@ export interface ChatResult {
   reply: string;
   proposal: Proposal | null;
   context: KapyContext | null;
+  /** A Maps search the app shows as a button under the reply. Absent when there is none. */
+  link?: PlaceLink;
 }
 
 const timeout = <T>(p: Promise<T>, ms: number): Promise<T> =>
@@ -186,14 +191,16 @@ export async function runChat(
     userName = null;
   }
 
-  const system = buildSystemPrompt({ now: startedAt, style, analysis, resolved, userName });
-  const tools = toolDeclarations(deps.allowProposals);
+  const allowLinks = deps.allowLinks === true;
+  const system = buildSystemPrompt({ now: startedAt, style, analysis, resolved, userName, places: allowLinks });
+  const tools = toolDeclarations(deps.allowProposals, allowLinks);
   const contents: Content[] = input.history.map((m) => ({ role: m.role, parts: [{ text: m.text }] }));
 
   const truth: Truth = { rm: [], pct: [] };
   const userText = userTexts.slice(-3).join(" ");
   const results: Record<string, unknown>[] = [];
   let proposal: Proposal | null = null;
+  let link: PlaceLink | null = null;
   let toolTotal = 0;
   let repairs = 0;
   let claimRepairs = 0;
@@ -236,6 +243,8 @@ export async function runChat(
           const v = validateToolCall(name, fc.args, resolved);
           if (!v.ok) {
             outcome = { ok: false, result: { ok: false, error: v.error, message: "Those arguments were not valid. Fix them or answer without this tool." } };
+          } else if (v.call.name === "find_places" && !allowLinks) {
+            outcome = { ok: false, result: { ok: false, error: "not_available", message: "Place search is not available in this version of the app. Say you cannot look up places here and suggest the user search in Google Maps themselves. Do not name any shop." } };
           } else if (v.call.name === "propose_transaction" && !deps.allowProposals) {
             outcome = { ok: false, result: { ok: false, error: "not_available", message: "Recording is not available in this version of the app. Do not claim anything was recorded; tell them to update the app." } };
           } else {
@@ -265,6 +274,7 @@ export async function runChat(
           proposal = outcome.proposal; // the latest valid proposal wins; a correction replaces it
           metrics.proposed = true;
         }
+        if (outcome.link) link = outcome.link; // the latest search wins
         if (outcome.ok) {
           collectTruth(outcome.result, truth);
           results.push(outcome.result);
@@ -319,16 +329,16 @@ export async function runChat(
       }
       metrics.grounding.fellBack = true;
       finish("grounding_fallback");
-      return { reply: fallback(), proposal: null, context };
+      return { reply: fallback(), proposal: null, context, ...(link ? { link } : {}) };
     }
 
     if (!text) {
       finish("rounds_exhausted");
-      return { reply: fallback(), proposal: null, context };
+      return { reply: fallback(), proposal: null, context, ...(link ? { link } : {}) };
     }
 
     finish(claimRepairs > 0 ? "claim_repaired" : repairs > 0 ? "grounding_repaired" : metrics.outcome === "tool_budget_exhausted" ? "tool_budget_exhausted" : "ok");
-    return { reply: text, proposal: null, context };
+    return { reply: text, proposal: null, context, ...(link ? { link } : {}) };
   }
 
   // Out of rounds without a final answer.
@@ -337,6 +347,6 @@ export async function runChat(
     return { reply: previewText(style3), proposal, context };
   }
   finish(metrics.outcome === "tool_budget_exhausted" ? "tool_budget_exhausted" : "rounds_exhausted");
-  return { reply: fallback(), proposal: null, context };
+  return { reply: fallback(), proposal: null, context, ...(link ? { link } : {}) };
 }
 

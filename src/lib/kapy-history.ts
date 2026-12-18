@@ -11,6 +11,7 @@
 // can tap Confirm again without a double entry.
 
 import {
+  parseLink,
   parseProposal,
   parseSaved,
   type CardState,
@@ -53,6 +54,7 @@ export function serializeChat(messages: ChatMessage[], context: Record<string, u
     if (!text.trim() && !m.card) continue; // a photo-only bubble has nothing to keep
     const item: ChatMessage = { role: m.role, text };
     if (m.card) item.card = cleanCard(m.card);
+    if (m.link) item.link = m.link;
     kept.push(item);
   }
   if (!kept.some((m) => m.role === "user")) return null;
@@ -100,6 +102,9 @@ export function parseStoredChat(raw: string | null): StoredChat | null {
       if (!card) continue; // a card that fails its checks is dropped, not shown
       item.card = card;
     }
+    // A link that fails its checks is dropped; the words of the reply stay.
+    const link = m.link === undefined ? null : parseLink(m.link);
+    if (link) item.link = link;
     if (!item.text.trim() && !item.card) continue;
     messages.push(item);
   }

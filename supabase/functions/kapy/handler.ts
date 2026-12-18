@@ -158,13 +158,15 @@ export async function handleKapy(req: Request, deps: KapyDeps): Promise<Response
         now: deps.now,
         uuid: deps.uuid,
         allowProposals: protocol === 2,
+        // Only an app that says it can draw the button gets the tool.
+        allowLinks: protocol === 2 && body.maps === true,
         limits: LIMITS,
       },
       metrics
     );
     metrics.quotaUnavailable = q.allowed && q.unavailable;
     emit(deps.log, metrics);
-    return json({ reply: out.reply, context: out.context, proposal: out.proposal, protocol: 2 });
+    return json({ reply: out.reply, context: out.context, proposal: out.proposal, link: out.link ?? null, protocol: 2 });
   } catch (e) {
     return modelFailure(deps, metrics, e, replyStyle, context);
   }

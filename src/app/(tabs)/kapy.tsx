@@ -31,6 +31,7 @@ import {
   addReply,
   canCancel,
   historyForServer,
+  isMapsSearchUrl,
   updateCard,
   type ChatMessage,
   type ProposalCard,
@@ -211,6 +212,20 @@ function KapyChat({ userId }: { userId?: string }) {
       await ask(next);
     } finally {
       setLoading(false);
+    }
+  };
+
+  /** Opens a Maps search. Only the address the server builds is ever opened. */
+  const openMaps = async (url: string) => {
+    try {
+      if (!isMapsSearchUrl(url)) throw new Error("not a maps link");
+      await Linking.openURL(url);
+    } catch {
+      await dialog.show({
+        title: "Maps could not be opened",
+        message: "Your phone could not open Google Maps. Please check that a browser or the Maps app is installed, then try again.",
+        mood: "sad",
+      });
     }
   };
 
@@ -496,6 +511,18 @@ function KapyChat({ userId }: { userId?: string }) {
               )}
             </View>
           </View>
+          {!!m.link && (
+            <Pressable
+              onPress={() => openMaps(m.link!.url)}
+              style={({ pressed }) => [styles.mapsButton, pressed && { opacity: 0.85 }]}
+              accessibilityRole="link"
+              accessibilityLabel={m.link.label}
+            >
+              <Ionicons name="location" size={18} color={theme.onDark} />
+              <Text style={styles.mapsButtonText}>{m.link.label}</Text>
+              <Ionicons name="open-outline" size={16} color={theme.onDark} />
+            </Pressable>
+          )}
           {!!m.card && (
             <ProposalCardView
               card={m.card}
@@ -652,6 +679,19 @@ const styles = StyleSheet.create({
   rowLeft: { justifyContent: "flex-start" },
   rowRight: { justifyContent: "flex-end" },
   avatar: { width: 30, height: 30, borderRadius: 15, backgroundColor: theme.accentSoft },
+  mapsButton: {
+    alignSelf: "flex-start",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.space.sm,
+    marginLeft: 30 + theme.space.sm,
+    marginTop: theme.space.sm,
+    paddingHorizontal: theme.space.base,
+    paddingVertical: theme.space.md,
+    borderRadius: theme.radius.lg,
+    backgroundColor: theme.primary,
+  },
+  mapsButtonText: { fontSize: theme.size.body, fontWeight: "700", color: theme.onDark },
   bubble: { maxWidth: "78%", paddingHorizontal: 14, paddingVertical: 11, borderRadius: 18 },
   kapyBubble: {
     backgroundColor: theme.accentSoft,

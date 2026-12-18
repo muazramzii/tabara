@@ -22,12 +22,14 @@ const hints = (over: Partial<Resolved>): Resolved => ({
   intent: "check_expenses", period: null, compare: null, category: null, inherited: [], defaulted: [], needsClarification: null, ...over,
 });
 
-test("declarations: every tool is declared, and recording is withheld from old apps", () => {
-  const names = (allow: boolean) =>
-    (toolDeclarations(allow)[0] as { functionDeclarations: { name: string }[] }).functionDeclarations.map((d) => d.name);
-  assert.deepEqual(names(true).sort(), [...TOOL_NAMES].sort());
-  assert.ok(!names(false).includes("propose_transaction"));
-  assert.equal(names(false).length, TOOL_NAMES.length - 1);
+test("declarations: every tool is declared, and recording and place search are withheld from old apps", () => {
+  const names = (allow: boolean, links = false) =>
+    (toolDeclarations(allow, links)[0] as { functionDeclarations: { name: string }[] }).functionDeclarations.map((d) => d.name);
+  assert.deepEqual(names(true, true).sort(), [...TOOL_NAMES].sort());
+  assert.ok(!names(false, true).includes("propose_transaction"));
+  assert.ok(!names(true).includes("find_places"), "an app that cannot draw the button is not offered the tool");
+  assert.ok(!names(false).includes("find_places"));
+  assert.equal(names(false).length, TOOL_NAMES.length - 2);
 });
 
 test("declarations use the server's own category list, not one sent by the client", () => {

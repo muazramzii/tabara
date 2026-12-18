@@ -144,7 +144,7 @@ export interface KapyReply {
  * list, so there is nothing stale to trust and nothing to tamper with.
  */
 export async function askKapy(history: KapyMessage[], context: Record<string, unknown> | null): Promise<KapyReply> {
-  const raw = await callFunction<unknown>("kapy", { protocol: 2, history, context });
+  const raw = await callFunction<unknown>("kapy", { protocol: 2, maps: true, history, context });
   const parsed = parseReply(raw);
   if (!parsed) throw new AppError("Kapy didn't send a usable answer. Please try again.", "bad_reply");
   return parsed;

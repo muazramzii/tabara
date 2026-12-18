@@ -58,10 +58,18 @@ export interface ProposalCard {
   error?: string;
 }
 
+/** A Google Maps search the server built for a place query. Shown as a button. */
+export interface PlaceLink {
+  label: string;
+  url: string;
+}
+
 export interface ChatMessage extends KapyMessage {
   /** A local photo the user attached. Never sent to the chat endpoint. */
   image?: string;
   card?: ProposalCard;
+  /** "Open in Maps", under Kapy's reply. */
+  link?: PlaceLink;
 }
 
 // ── reading server responses ────────────────────────────────
@@ -105,10 +113,32 @@ export function parseSaved(raw: unknown): SavedTransaction | null {
   return { id, amount: raw.amount, formatted, type: raw.type, category, categoryLabel, note, date, dateLabel };
 }
 
+// The one address a button may open. The server builds these; the app checks
+// again so that a damaged response or an edited store can never put another
+// address behind the button. Keep in step with places.ts on the server.
+export const MAPS_SEARCH_PREFIX = "https://www.google.com/maps/search/?api=1&query=";
+const MAX_MAPS_URL = 400;
+const ENCODED_QUERY = /^[A-Za-z0-9%._~!*'()-]+$/;
+
+export const isMapsSearchUrl = (url: unknown): url is string =>
+  typeof url === "string" &&
+  url.length <= MAX_MAPS_URL &&
+  url.startsWith(MAPS_SEARCH_PREFIX) &&
+  ENCODED_QUERY.test(url.slice(MAPS_SEARCH_PREFIX.length));
+
+/** A Maps link from the server, or null if anything about it is off. */
+export function parseLink(raw: unknown): PlaceLink | null {
+  if (!isObj(raw)) return null;
+  const label = str(raw.label, 40);
+  if (!label || !label.trim() || !isMapsSearchUrl(raw.url)) return null;
+  return { label, url: raw.url };
+}
+
 export interface ParsedReply {
   reply: string;
   context: Record<string, unknown> | null;
   proposal: Proposal | null;
+  link?: PlaceLink | null;
 }
 
 /** The chat endpoint's response. A reply with no text is not a reply. */
@@ -116,10 +146,12 @@ export function parseReply(raw: unknown): ParsedReply | null {
   if (!isObj(raw)) return null;
   const reply = typeof raw.reply === "string" ? raw.reply.trim() : "";
   if (!reply) return null;
+  const link = parseLink(raw.link);
   return {
     reply,
     context: isObj(raw.context) ? raw.context : null,
     proposal: parseProposal(raw.proposal),
+    ...(link ? { link } : {}),
   };
 }
 
@@ -150,6 +182,7 @@ export function addReply(messages: ChatMessage[], reply: ParsedReply): ChatMessa
     : [...messages];
   const message: ChatMessage = { role: "model", text: reply.reply };
   if (reply.proposal) message.card = { data: reply.proposal, state: "pending" };
+  if (reply.link) message.link = reply.link;
   return [...next, message];
 }
 
