@@ -1,11 +1,12 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
+import { router } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  Alert,
   Image,
   KeyboardAvoidingView,
+  Linking,
   Platform,
   Pressable,
   ScrollView,
@@ -23,6 +24,7 @@ import { RichText } from "../../components/ui/rich-text";
 import { TAB_BAR_HEIGHT, theme } from "../../constants/theme";
 import { askKapy, confirmKapyTransaction, scanReceipt } from "../../lib/ai";
 import { useAuth } from "../../lib/auth-context";
+import { deleteTransaction } from "../../lib/db";
 import { useFinance } from "../../lib/finance-context";
 import { cat, fmt, isThisMonth } from "../../lib/format";
 import {
@@ -34,6 +36,9 @@ import {
   type ProposalCard,
 } from "../../lib/kapy-chat";
 import { loadKapyChat, saveKapyChat } from "../../lib/kapy-storage";
+import { documentProblem, pickDocument } from "../../lib/pick-document";
+import { saveScan } from "../../lib/scan-save";
+import { isClearRead, isPdfFile, type ScanFile } from "../../lib/scan-rules";
 
 const capyAvatar = require("../../assets/capy-chill.png");
 
@@ -240,18 +245,110 @@ function KapyChat({ userId }: { userId?: string }) {
   const cancelCard = (id: string) =>
     setMessages((m) => (canCancel(m, id) ? updateCard(m, id, (c) => ({ ...c, state: "cancelled" })) : m));
 
+  /** Adds a line from Kapy without asking the server: the result of something done on the phone. */
+  const say = (text: string) => setMessages((m) => [...m, { role: "model", text }]);
+
   /**
-   * Attach a receipt photo. Runs it through the same scan-receipt Edge
-   * Function the Add screen uses, then tells Kapy what was found so it can
-   * record it with its add_transaction tool.
+   * A receipt, payslip or transfer notice, as a photo or a PDF. It is read by
+   * the same scan-receipt function the Add screen uses. A clear read is saved
+   * straight away, with the file attached as proof and shown in History. A
+   * shaky or incomplete read is not: it is handed to Kapy, which proposes an
+   * entry for the person to confirm.
    */
-  const attachReceipt = async (source: "camera" | "library") => {
+  const processFile = async (file: ScanFile, shown: ChatMessage) => {
+    const withFile: ChatMessage[] = [...messages, shown];
+    setMessages(withFile);
+    setScanning(true);
+
+    try {
+      const r = await scanReceipt(file.base64, file.mime ?? "image/jpeg");
+
+      if (isClearRead(r) && r.amount && userId) {
+        const saved = await saveScan(userId, file, r);
+        setScanning(false);
+        const choice = await dialog.show({
+          title: saved.title,
+          message: saved.lines.join("\n"),
+          mood: "party",
+          buttons: [
+            { key: "history", label: "View in History", tone: "primary" },
+            { key: "undo", label: "Undo this entry", tone: "secondary" },
+          ],
+        });
+        if (choice === "undo") {
+          try {
+            await deleteTransaction(userId, saved.id);
+            say("I removed that entry. Nothing was saved.");
+          } catch {
+            say(`${saved.title}. ${saved.lines.join(" ")} It could not be removed here, so please delete it from History.`);
+          }
+        } else {
+          say(`${saved.title}. ${saved.lines.join(" ")}`);
+          if (choice === "history") router.navigate("/(tabs)/history");
+        }
+        return;
+      }
+
+      const label = cat(r.category)?.label ?? r.category;
+      // Pass the document's own date along in YYYY-MM-DD so Kapy files it on the
+      // day it happened. Without this every scan lands as today.
+      const isoDate = r.date
+        ? `${r.date.getFullYear()}-${String(r.date.getMonth() + 1).padStart(2, "0")}-${String(
+            r.date.getDate()
+          ).padStart(2, "0")}`
+        : "";
+      // The merchant name is text read off a document, so it is kept inside a
+      // labelled block rather than woven into the sentence asking Kapy to record
+      // something. Interpolated mid-sentence, a crafted document reads as part of
+      // the request; fenced off, it reads as a value. The server strips the
+      // delimiters from it, so the block can't be closed early.
+      const income = r.type === "income";
+      const text = r.amount
+        ? (income
+            ? "I just scanned a document showing money I received. Please record it as income for me.\n"
+            : "I just scanned a receipt. Please record it for me.\n") +
+          `<<RECEIPT>>\n` +
+          `type: ${r.type}\n` +
+          `amount: RM ${r.amount.toFixed(2)}\n` +
+          `category: ${label}\n` +
+          (isoDate ? `date: ${isoDate}\n` : "") +
+          (r.merchant ? `merchant: ${r.merchant}\n` : "") +
+          `<</RECEIPT>>`
+        : "I scanned a document but the amount wasn't readable. What should I do?";
+
+      const next: ChatMessage[] = [...withFile, { role: "user", text }];
+      setMessages(next);
+      setScanning(false);
+      setLoading(true);
+      await ask(next);
+    } catch (e: any) {
+      say("Sorry, that file could not be scanned. " + (e?.message ?? "Please try again."));
+    } finally {
+      setScanning(false);
+      setLoading(false);
+    }
+  };
+
+  const attachPhoto = async (source: "camera" | "library") => {
     const perm =
       source === "camera"
         ? await ImagePicker.requestCameraPermissionsAsync()
         : await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!perm.granted) {
-      Alert.alert("Permission needed", "Allow access to use this.");
+      // iOS asks only once; after a refusal the only way back is Settings.
+      const choice = await dialog.show({
+        title: "Permission required",
+        message:
+          source === "camera"
+            ? "Camera access is turned off. Please allow it in Settings to photograph a document."
+            : "Photo access is turned off. Please allow it in Settings to choose a document.",
+        mood: "careful",
+        buttons: [
+          { key: "settings", label: "Open Settings", tone: "primary" },
+          { key: "later", label: "Not now", tone: "secondary" },
+        ],
+      });
+      if (choice === "settings") Linking.openSettings();
       return;
     }
 
@@ -268,71 +365,51 @@ function KapyChat({ userId }: { userId?: string }) {
     if (result.canceled) return;
     const asset = result.assets[0];
     if (!asset.base64) {
-      Alert.alert("Oops", "Couldn't read that image.");
+      await dialog.show({
+        title: "Image could not be read",
+        message: "That image could not be processed. Please choose a different photo.",
+        mood: "sad",
+      });
       return;
     }
-
     // Show the photo straight away so the chat feels responsive.
-    const withPhoto: ChatMessage[] = [
-      ...messages,
-      { role: "user", text: "", image: asset.uri },
-    ];
-    setMessages(withPhoto);
-    setScanning(true);
-
-    try {
-      const r = await scanReceipt(asset.base64, asset.mimeType ?? "image/jpeg");
-
-      const label = cat(r.category)?.label ?? r.category;
-      // Pass the receipt's own date along in YYYY-MM-DD so Kapy files it on
-      // the day it happened. Without this every scan lands as today, which is
-      // wrong the moment you photograph a receipt from earlier in the week.
-      // Plain YYYY-MM-DD, which is exactly what add_transaction's date
-      // parameter expects — no prose for the model to reinterpret.
-      const isoDate = r.date
-        ? `${r.date.getFullYear()}-${String(r.date.getMonth() + 1).padStart(2, "0")}-${String(
-            r.date.getDate()
-          ).padStart(2, "0")}`
-        : "";
-      // The merchant name is text read off a photograph, so it is kept inside
-      // a labelled block rather than woven into the sentence asking Kapy to
-      // record something. Interpolated mid-sentence, a crafted receipt reads
-      // as part of the request; fenced off, it reads as a value. The server
-      // strips the delimiters from it, so the block can't be closed early.
-      const text = r.amount
-        ? `I just scanned a receipt. Please record it for me.\n` +
-          `<<RECEIPT>>\n` +
-          `amount: RM ${r.amount.toFixed(2)}\n` +
-          `category: ${label}\n` +
-          (isoDate ? `date: ${isoDate}\n` : "") +
-          (r.merchant ? `merchant: ${r.merchant}\n` : "") +
-          `<</RECEIPT>>`
-        : "I scanned a receipt but the total wasn't readable. What should I do?";
-
-      const next: ChatMessage[] = [...withPhoto, { role: "user", text }];
-      setMessages(next);
-      setScanning(false);
-      setLoading(true);
-
-      // Photo-only bubbles carry no text; historyForServer drops them.
-      await ask(next);
-    } catch (e: any) {
-      setMessages((m) => [
-        ...m,
-        { role: "model", text: "⚠️ " + (e?.message ?? "Something went wrong. Please try again.") },
-      ]);
-    } finally {
-      setScanning(false);
-      setLoading(false);
-    }
+    await processFile(
+      { base64: asset.base64, mime: asset.mimeType ?? undefined, uri: asset.uri },
+      { role: "user", text: "", image: asset.uri }
+    );
   };
 
-  const onAttachPress = () => {
-    Alert.alert("Attach a receipt", "Choose a source", [
-      { text: "Take photo", onPress: () => attachReceipt("camera") },
-      { text: "Choose from gallery", onPress: () => attachReceipt("library") },
-      { text: "Cancel", style: "cancel" },
-    ]);
+  const attachDocument = async () => {
+    const picked = await pickDocument();
+    if (!picked.ok) {
+      if (picked.reason !== "canceled") await dialog.show({ ...documentProblem(picked.reason), mood: "sad" });
+      return;
+    }
+    const f = picked.file;
+    await processFile(f, {
+      role: "user",
+      text: isPdfFile(f) ? `Attached a PDF: ${f.name ?? "document"}` : "",
+      image: isPdfFile(f) ? undefined : f.uri,
+    });
+  };
+
+  // Our own dialog rather than Alert.alert (Android shows at most three
+  // buttons), with a pause so iOS can finish closing it before a picker opens.
+  const onAttachPress = async () => {
+    const pick = await dialog.show({
+      title: "Attach a receipt or document",
+      message: "Receipts, payslips and transfer notices are saved for you.",
+      mood: "chill",
+      buttons: [
+        { key: "camera", label: "Take photo", tone: "primary" },
+        { key: "library", label: "Choose from gallery", tone: "secondary" },
+        { key: "file", label: "Choose a PDF or file", tone: "secondary" },
+        { key: "cancel", label: "Cancel", tone: "secondary" },
+      ],
+    });
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    if (pick === "camera" || pick === "library") await attachPhoto(pick);
+    else if (pick === "file") await attachDocument();
   };
 
   const busy = loading || scanning || !hydrated;
@@ -465,7 +542,7 @@ function KapyChat({ userId }: { userId?: string }) {
           style={({ pressed }) => [styles.attachBtn, (busy || pressed) && { opacity: 0.5 }]}
           onPress={onAttachPress}
           disabled={busy}
-          accessibilityLabel="Attach a receipt photo"
+          accessibilityLabel="Attach a receipt or document"
         >
           {scanning ? (
             <ActivityIndicator size="small" color={theme.primary} />

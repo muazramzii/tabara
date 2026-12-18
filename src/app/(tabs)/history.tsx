@@ -1,3 +1,4 @@
+import * as WebBrowser from "expo-web-browser";
 import { router } from "expo-router";
 import { useMemo, useState } from "react";
 import { Alert, ScrollView, StyleSheet, Text, View } from "react-native";
@@ -11,6 +12,8 @@ import { useAuth } from "../../lib/auth-context";
 import { deleteTransaction, type Transaction } from "../../lib/db";
 import { useFinance } from "../../lib/finance-context";
 import { cat, fmt, groupByDay } from "../../lib/format";
+import { isPdfPath } from "../../lib/receipt-path";
+import { receiptUrl } from "../../lib/receipts";
 
 const FILTERS = [
   { key: "latest", label: "Latest" },
@@ -28,7 +31,21 @@ export default function History() {
   // The receipt photo currently open, if any.
   const [viewing, setViewing] = useState<string | null>(null);
 
-  // ── details: view the receipt, or delete ─────────────────
+  // A photo opens in the viewer here; a PDF opens in the system's own viewer,
+  // from a link that stops working after a few minutes.
+  const openFile = async (path: string) => {
+    if (!isPdfPath(path)) {
+      setViewing(path);
+      return;
+    }
+    try {
+      await WebBrowser.openBrowserAsync(await receiptUrl(path));
+    } catch (e: any) {
+      Alert.alert("Couldn't open the PDF", e?.message ?? "Try again.");
+    }
+  };
+
+  // ── details: open the attached file, or delete ───────────
   const onPress = (t: Transaction) => {
     const c = cat(t.category);
     Alert.alert(
@@ -36,7 +53,12 @@ export default function History() {
       `${t.type === "income" ? "+" : "−"}${fmt(t.amount)}${t.note ? `\n${t.note}` : ""}`,
       [
         ...(t.receiptPath
-          ? [{ text: "View receipt", onPress: () => setViewing(t.receiptPath ?? null) }]
+          ? [
+              {
+                text: isPdfPath(t.receiptPath) ? "Open PDF" : "View receipt",
+                onPress: () => openFile(t.receiptPath as string),
+              },
+            ]
           : []),
         {
           text: "Delete",

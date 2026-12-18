@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import {
   base64ByteLength,
   base64ToBytes,
+  isPdfPath,
   isReceiptPath,
   newReceiptPath,
   receiptTypeFor,
@@ -18,7 +19,7 @@ const OTHER = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
 test("png and webp keep their type; everything else is stored as jpeg", () => {
   assert.deepEqual(receiptTypeFor("image/png"), { ext: "png", contentType: "image/png" });
   assert.deepEqual(receiptTypeFor("IMAGE/WEBP"), { ext: "webp", contentType: "image/webp" });
-  for (const m of ["image/jpeg", "image/heic", "application/pdf", "", null, undefined]) {
+  for (const m of ["image/jpeg", "image/heic", "", null, undefined]) {
     assert.deepEqual(receiptTypeFor(m), { ext: "jpg", contentType: "image/jpeg" });
   }
 });
@@ -37,6 +38,17 @@ test("a path in somebody else's folder is refused", () => {
   const path = newReceiptPath(OTHER, "jpg");
   assert.equal(isReceiptPath(path, UID), false);
   assert.equal(isReceiptPath(path), true);
+});
+
+test("a PDF stays a PDF and is recognised by its path", () => {
+  assert.deepEqual(receiptTypeFor("application/pdf"), { ext: "pdf", contentType: "application/pdf" });
+  const path = newReceiptPath(UID, "pdf");
+  assert.match(path, /\.pdf$/);
+  assert.equal(isReceiptPath(path, UID), true);
+  assert.equal(isPdfPath(path), true);
+  assert.equal(isPdfPath(newReceiptPath(UID, "jpg")), false);
+  assert.equal(isPdfPath(null), false);
+  assert.equal(isPdfPath("not a path.pdf"), false);
 });
 
 test("malformed paths are refused", () => {

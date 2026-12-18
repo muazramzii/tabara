@@ -3,7 +3,8 @@
 // React Native and Supabase imports so it can be tested under Node.
 //
 // The path rules here mirror transactions_receipt_path_chk in
-// supabase/migrations/20261218100000_receipt_attachments.sql. Change both
+// supabase/migrations/20261218100000_receipt_attachments.sql and
+// 20261219100000_receipt_pdf.sql. Change both
 // together.
 
 export const RECEIPT_BUCKET = "receipts";
@@ -11,15 +12,16 @@ export const RECEIPT_BUCKET = "receipts";
 /** Matches the bucket's own limit. Checked here first so nobody waits for a refusal. */
 export const MAX_RECEIPT_BYTES = 5 * 1024 * 1024;
 
-export type ReceiptType = { ext: "jpg" | "png" | "webp"; contentType: string };
+export type ReceiptType = { ext: "jpg" | "png" | "webp" | "pdf"; contentType: string };
 
 /**
- * Picks the stored type from what the picker reports. Anything other than PNG
- * or WebP is stored as JPEG: with quality below 1 the picker re-encodes photos
+ * Picks the stored type from what the picker reports. A PDF stays a PDF; anything
+ * other than PNG or WebP is stored as JPEG: with quality below 1 the picker re-encodes photos
  * (including iPhone HEIC) as JPEG, so that is what the bytes are.
  */
 export function receiptTypeFor(mime: string | null | undefined): ReceiptType {
   const m = (mime ?? "").toLowerCase();
+  if (m === "application/pdf") return { ext: "pdf", contentType: "application/pdf" };
   if (m === "image/png") return { ext: "png", contentType: "image/png" };
   if (m === "image/webp") return { ext: "webp", contentType: "image/webp" };
   return { ext: "jpg", contentType: "image/jpeg" };
@@ -38,12 +40,17 @@ export function newReceiptPath(
   return `${uid}/${name}.${ext}`;
 }
 
-const PATH_RE = /^[0-9a-fA-F-]{36}\/[A-Za-z0-9_-]{8,64}\.(jpg|png|webp)$/;
+const PATH_RE = /^[0-9a-fA-F-]{36}\/[A-Za-z0-9_-]{8,64}\.(jpg|png|webp|pdf)$/;
 
 /** True for a well-formed path, and, when `uid` is given, only for that user's folder. */
 export function isReceiptPath(path: unknown, uid?: string): path is string {
   if (typeof path !== "string" || !PATH_RE.test(path)) return false;
   return uid === undefined || path.split("/")[0] === uid;
+}
+
+/** True when the stored file is a PDF rather than a photo. */
+export function isPdfPath(path: unknown): boolean {
+  return isReceiptPath(path) && path.endsWith(".pdf");
 }
 
 /** Size of the decoded bytes, without decoding. */

@@ -2,6 +2,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { colorForCategory, theme } from "../../constants/theme";
 import type { Transaction } from "../../lib/db";
+import { isPdfPath } from "../../lib/receipt-path";
 import { cat, fmtDateShort, fmtSigned } from "../../lib/format";
 
 // One transaction row. This JSX was duplicated verbatim in Home and History;
@@ -39,7 +40,12 @@ export function TransactionItem({
         </Text>
         <View style={styles.subRow}>
           {!!txn.receiptPath && (
-            <Ionicons name="receipt-outline" size={13} color={theme.muted} accessibilityLabel="Has a receipt photo" />
+            <Ionicons
+              name={isPdfPath(txn.receiptPath) ? "document-text-outline" : "receipt-outline"}
+              size={13}
+              color={theme.muted}
+              accessibilityLabel={isPdfPath(txn.receiptPath) ? "Has a PDF attached" : "Has a receipt photo"}
+            />
           )}
           <Text style={[styles.subtitle, styles.subText]} numberOfLines={1}>
             {subtitle}

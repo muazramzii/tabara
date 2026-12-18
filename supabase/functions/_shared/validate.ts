@@ -64,6 +64,24 @@ export function sniffImageMime(base64: string): SniffedMime | null {
   return null;
 }
 
+export type ScanMime = SniffedMime | "application/pdf";
+
+/**
+ * What the scanner accepts: a photo (see above) or a PDF, again decided by the
+ * first bytes. A PDF starts with "%PDF-", which is "JVBERi0" in base64.
+ */
+export function sniffScanMime(base64: string): ScanMime | null {
+  const image = sniffImageMime(base64);
+  if (image) return image;
+  const head = base64.slice(0, 8);
+  if (head.length < 8) return null;
+  try {
+    return atob(head).startsWith("%PDF-") ? "application/pdf" : null;
+  } catch {
+    return null;
+  }
+}
+
 const BASE64_ALPHABET = /^[A-Za-z0-9+/]+={0,2}$/;
 
 export type Base64Result =

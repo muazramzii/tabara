@@ -1,4 +1,4 @@
-import { CATEGORIES } from "../constants/categories";
+import { CATEGORIES, INCOME_CATEGORIES } from "../constants/categories";
 import { AppError, GENERIC_ERROR, safeServerMessage, toSafeFunctionError } from "./errors";
 import {
   parseConfirmation,
@@ -45,6 +45,8 @@ async function callFunction<T>(
 }
 
 export interface ReceiptResult {
+  /** Money paid (a receipt) or money received (a payslip, a transfer notice). */
+  type: "expense" | "income";
   amount: number | null;
   merchant: string | null;
   category: string;
@@ -74,6 +76,7 @@ export async function scanReceipt(
 ): Promise<ReceiptResult> {
   // The wire shape isn't the return shape — date arrives as a string.
   const result = await callFunction<{
+    type?: unknown;
     amount: unknown;
     merchant: string | null;
     category: string;
@@ -85,14 +88,19 @@ export async function scanReceipt(
     // Sent from here so constants/categories.ts stays the single source of
     // truth — the function never keeps its own copy of the list.
     categories: CATEGORIES.map((c) => c.id),
+    incomeCategories: INCOME_CATEGORIES.map((c) => c.id),
   });
 
-  // Trust but verify: re-check the category against the real list in case the
-  // model returned something unexpected. A receipt is always an expense, so
-  // only the expense list is valid here.
-  const category = CATEGORIES.some((c) => c.id === result.category)
+  // Trust but verify: re-check the direction and the category against the real
+  // lists in case the model returned something unexpected. An older copy of the
+  // function sends no type; that is an expense, as a receipt always was.
+  const type: "expense" | "income" = result.type === "income" ? "income" : "expense";
+  const list = type === "income" ? INCOME_CATEGORIES : CATEGORIES;
+  const category = list.some((c) => c.id === result.category)
     ? result.category
-    : "other";
+    : type === "income"
+      ? "income_other"
+      : "other";
 
   // The function already range-checks the date, but parse defensively here
   // too — this layer must hold up on its own, not because the server happened
@@ -107,6 +115,7 @@ export async function scanReceipt(
       : null;
 
   return {
+    type,
     amount: typeof result.amount === "number" ? result.amount : null,
     merchant: result.merchant ?? null,
     category,
