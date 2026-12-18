@@ -14,8 +14,7 @@ import {
 import { Stack, useRouter, useSegments } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useEffect } from "react";
-import { ActivityIndicator, View } from "react-native";
-import { theme } from "../constants/theme";
+import { BrandLoader } from "../components/ui/brand-loader";
 import { AuthProvider, useAuth } from "../lib/auth-context";
 import { StreakCelebration } from "../components/ui/streak-celebration";
 import { FinanceProvider, useFinance } from "../lib/finance-context";
@@ -43,11 +42,7 @@ function RootNavigator() {
   }, [user, initializing, segments]);
 
   if (initializing) {
-    return (
-      <View style={styles.loader}>
-        <ActivityIndicator color={theme.primary} size="large" />
-      </View>
-    );
+    return <BrandLoader />;
   }
   return <Stack screenOptions={{ headerShown: false }} />;
 }
@@ -79,11 +74,7 @@ export default function RootLayout() {
   });
 
   if (!fontsLoaded) {
-    return (
-      <View style={styles.loader}>
-        <ActivityIndicator color={theme.primary} size="large" />
-      </View>
-    );
+    return <BrandLoader />;
   }
 
   return (
@@ -103,12 +94,3 @@ export default function RootLayout() {
     </AuthProvider>
   );
 }
-
-const styles = {
-  loader: {
-    flex: 1,
-    alignItems: "center" as const,
-    justifyContent: "center" as const,
-    backgroundColor: theme.bg,
-  },
-};

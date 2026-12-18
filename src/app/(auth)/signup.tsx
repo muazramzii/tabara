@@ -63,6 +63,20 @@ export default function Signup() {
         // email confirmation is on and there's no session yet.
         options: { data: { username: username.trim() } },
       });
+      // For an email that already has an account Supabase answers one of two
+      // ways: with confirmation on, no error and a stand-in user that has no
+      // identities (and no email is sent); with it off, an error.
+      if (error?.code === "user_already_exists" || data.user?.identities?.length === 0) {
+        Alert.alert(
+          "Email already registered",
+          "There is already an account for this email. Log in instead. If you signed up with Google or Facebook, use that button.",
+          [
+            { text: "Cancel", style: "cancel" },
+            { text: "Log in", onPress: () => router.replace("/(auth)/login") },
+          ]
+        );
+        return;
+      }
       if (error) throw error;
 
       // With email confirmation enabled there's no session yet, so we can't
