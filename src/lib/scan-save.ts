@@ -61,6 +61,11 @@ export async function saveScan(uid: string, file: ScanFile, r: ReceiptResult): P
       }. It still counts toward your balance.`
     );
   }
+  if (r.handwritten) {
+    // Handwriting is the likeliest thing to be misread (a 1 for a 7), and this
+    // was saved without a second look, so ask for one.
+    lines.push("This was read from handwriting, so please check the amount. Use Undo if it is wrong.");
+  }
   lines.push(
     photoSaved
       ? `The ${noun} has been attached and can be opened from History.`

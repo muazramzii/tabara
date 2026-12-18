@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { SHAKY_BELOW, isClearRead } from "../src/lib/scan-rules";
+import { HANDWRITTEN_SHAKY_BELOW, SHAKY_BELOW, isClearRead } from "../src/lib/scan-rules";
 
 test("a found total with a confident reading is clear", () => {
   assert.equal(isClearRead({ amount: 12.5, confidence: 0.9 }), true);
@@ -19,4 +19,16 @@ test("no total, a zero or negative total, or a non-number is never clear", () =>
   for (const amount of [null, 0, -3, Number.NaN, Number.POSITIVE_INFINITY]) {
     assert.equal(isClearRead({ amount, confidence: 0.99 }), false, String(amount));
   }
+});
+
+test("a handwritten bill is saved from a lower bar than a printed one", () => {
+  assert.equal(isClearRead({ amount: 8.5, confidence: 0.5 }), false);
+  assert.equal(isClearRead({ amount: 8.5, confidence: 0.5, handwritten: true }), true);
+  assert.equal(isClearRead({ amount: 8.5, confidence: HANDWRITTEN_SHAKY_BELOW, handwritten: true }), true);
+});
+
+test("handwriting does not excuse a missing amount or a very unsure reading", () => {
+  assert.equal(isClearRead({ amount: null, confidence: 0.9, handwritten: true }), false);
+  assert.equal(isClearRead({ amount: 0, confidence: 0.9, handwritten: true }), false);
+  assert.equal(isClearRead({ amount: 8.5, confidence: HANDWRITTEN_SHAKY_BELOW - 0.01, handwritten: true }), false);
 });

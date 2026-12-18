@@ -54,6 +54,8 @@ export interface ReceiptResult {
   date: Date | null;
   /** 0–1 from the model, or null when it didn't give a usable number. */
   confidence: number | null;
+  /** The figures were written by hand, as on a food stall's paper bill. */
+  handwritten: boolean;
 }
 
 /**
@@ -77,6 +79,7 @@ export async function scanReceipt(
   // The wire shape isn't the return shape — date arrives as a string.
   const result = await callFunction<{
     type?: unknown;
+    handwritten?: unknown;
     amount: unknown;
     merchant: string | null;
     category: string;
@@ -121,6 +124,7 @@ export async function scanReceipt(
     category,
     date: date && date <= tomorrow ? date : null,
     confidence,
+    handwritten: result.handwritten === true,
   };
 }
 

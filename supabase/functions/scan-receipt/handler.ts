@@ -83,8 +83,21 @@ Extract:
   Use a low value for blurry, cropped or partly unreadable files, and when you
   cannot tell whether money was paid or received.
 
+Handwritten bills are common. Small food stalls (kedai makan, nasi campur, "berlauk")
+often write the dishes and prices by hand on a scrap of paper or a notepad while the
+customer is still eating. Read them like any bill:
+- Prices may have no "RM", or use a dash or comma as the decimal point (8-50, 8,50),
+  or be whole ringgit (12).
+- If a total is written (often circled, underlined, or marked jumlah, jum or total),
+  use it. If no total is written, ADD UP the item prices and use the sum.
+- Dish and drink names are usually Malay: nasi, ayam, ikan, sayur, telur, teh ais, kopi o.
+  The category is usually food.
+- handwritten: true when the figures are written by hand, otherwise false. Handwriting
+  alone must not lower confidence; lower it only when digits are genuinely hard to
+  tell apart (a 1 against a 7, a 3 against an 8).
+
 Reply with JSON only:
-{"type": "expense" | "income", "amount": number, "merchant": string, "category": string, "date": string, "confidence": number}
+{"type": "expense" | "income", "amount": number, "merchant": string, "category": string, "date": string, "confidence": number, "handwritten": boolean}
 If a value is unreadable, use null for amount/merchant/date, "other" for an expense category and "income_other" for an income category.`;
 }
 
@@ -100,8 +113,21 @@ Read this receipt image and extract:
 - confidence: 0 to 1, how sure you are that amount and merchant are correct.
   Use a low value for blurry, cropped or partly unreadable receipts.
 
+Handwritten bills are common. Small food stalls (kedai makan, nasi campur, "berlauk")
+often write the dishes and prices by hand on a scrap of paper or a notepad while the
+customer is still eating. Read them like any bill:
+- Prices may have no "RM", or use a dash or comma as the decimal point (8-50, 8,50),
+  or be whole ringgit (12).
+- If a total is written (often circled, underlined, or marked jumlah, jum or total),
+  use it. If no total is written, ADD UP the item prices and use the sum.
+- Dish and drink names are usually Malay: nasi, ayam, ikan, sayur, telur, teh ais, kopi o.
+  The category is usually food.
+- handwritten: true when the figures are written by hand, otherwise false. Handwriting
+  alone must not lower confidence; lower it only when digits are genuinely hard to
+  tell apart (a 1 against a 7, a 3 against an 8).
+
 Reply with JSON only:
-{"amount": number, "merchant": string, "category": string, "date": string, "confidence": number}
+{"amount": number, "merchant": string, "category": string, "date": string, "confidence": number, "handwritten": boolean}
 If a value is unreadable, use null for amount/merchant/date and "other" for category.`;
 }
 
@@ -286,6 +312,8 @@ export async function handleScanReceipt(
       // because of a UTC conversion.
       date: validateDateString(parsed.date),
       confidence: validateConfidence(parsed.confidence),
+      // Only ever true or false: it changes how readily the app saves the entry.
+      handwritten: parsed.handwritten === true,
     });
   } catch (e) {
     logUnexpected("scan-receipt", e);

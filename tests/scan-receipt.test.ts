@@ -172,7 +172,7 @@ test("authentication is checked before server configuration", async () => {
   assert.equal(res.status, 401);
 });
 
-test("a signed-in user succeeds, and the response only gained a type", async () => {
+test("a signed-in user succeeds, and the response only gained a type and a handwriting flag", async () => {
   const { run, geminiCalls } = makeCall();
   const res = await run();
   assert.equal(res.status, 200);
@@ -183,6 +183,7 @@ test("a signed-in user succeeds, and the response only gained a type", async () 
     category: "food",
     date: null,
     confidence: 0.9,
+    handwritten: false,
   });
   assert.equal(geminiCalls.length, 1);
 });
@@ -622,4 +623,37 @@ test("an unsafe income list is refused before the model is called", async () => 
   assert.equal(res.status, 400);
   assert.equal((await errorBody(res)).code, "invalid_categories");
   assert.equal(geminiCalls.length, 0);
+});
+
+// ── handwritten bills ───────────────────────────────────────
+
+test("a handwritten bill is flagged as handwritten", async () => {
+  const { run } = makeCall({
+    deps: { callGemini: replyWith({ amount: 8.5, merchant: "Kedai Makan Mak Cik", category: "food", date: null, confidence: 0.7, handwritten: true }) },
+  });
+  const out = (await (await run()).json()) as Record<string, unknown>;
+  assert.equal(out.handwritten, true);
+  assert.equal(out.amount, 8.5);
+});
+
+test("only a literal true counts as handwritten", async () => {
+  for (const handwritten of ["true", 1, "yes", null]) {
+    const { run } = makeCall({
+      deps: { callGemini: replyWith({ amount: 8.5, merchant: "X", category: "food", date: null, confidence: 0.9, handwritten }) },
+    });
+    assert.equal(((await (await run()).json()) as Record<string, unknown>).handwritten, false, String(handwritten));
+  }
+});
+
+test("both prompts explain how to read a handwritten stall bill, including adding up the items", async () => {
+  for (const json of [
+    { base64: JPEG_B64, categories: CATEGORIES },
+    { base64: JPEG_B64, categories: CATEGORIES, incomeCategories: INCOME },
+  ]) {
+    const { run, geminiCalls } = makeCall({ json });
+    await run();
+    const prompt = geminiCalls[0].body.contents[0].parts[1].text as string;
+    assert.match(prompt, /ADD UP the item prices/);
+    assert.match(prompt, /handwritten/);
+  }
 });
