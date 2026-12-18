@@ -49,6 +49,8 @@ export interface TxnQuery {
 export interface FinanceStore {
   /** The caller's profile, or null if they have none yet. */
   profile(): Promise<Profile | null>;
+  /** Sets the caller's own profile name. False when they have no profile row to change. */
+  setName(name: string): Promise<boolean>;
   transactions(q: TxnQuery): Promise<{ rows: unknown[]; truncated: boolean }>;
 }
 
@@ -86,6 +88,19 @@ export function makeSupabaseStore(
         .maybeSingle();
       if (error) throw new StoreError(String(error.code ?? "unknown"));
       return data ? normalizeProfile(data) : null;
+    },
+
+    async setName(name) {
+      // Row Level Security lets the caller change only their own row; the id
+      // filter is the verified token's id, never one the request supplied.
+      const { data, error } = await client
+        .from("profiles")
+        .update({ username: name, updated_at: new Date().toISOString() })
+        .eq("id", userId)
+        .select("username")
+        .maybeSingle();
+      if (error) throw new StoreError(String(error.code ?? "unknown"));
+      return data !== null && data !== undefined;
     },
 
     async transactions(q) {

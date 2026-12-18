@@ -22,14 +22,15 @@ const hints = (over: Partial<Resolved>): Resolved => ({
   intent: "check_expenses", period: null, compare: null, category: null, inherited: [], defaulted: [], needsClarification: null, ...over,
 });
 
-test("declarations: every tool is declared, and recording and place search are withheld from old apps", () => {
-  const names = (allow: boolean, links = false) =>
-    (toolDeclarations(allow, links)[0] as { functionDeclarations: { name: string }[] }).functionDeclarations.map((d) => d.name);
-  assert.deepEqual(names(true, true).sort(), [...TOOL_NAMES].sort());
-  assert.ok(!names(false, true).includes("propose_transaction"));
-  assert.ok(!names(true).includes("find_places"), "an app that cannot draw the button is not offered the tool");
+test("declarations: every tool is declared, and recording, place search and renaming are withheld from old apps", () => {
+  const names = (allow: boolean, links = false, rename = false) =>
+    (toolDeclarations(allow, links, rename)[0] as { functionDeclarations: { name: string }[] }).functionDeclarations.map((d) => d.name);
+  assert.deepEqual(names(true, true, true).sort(), [...TOOL_NAMES].sort());
+  assert.ok(!names(false, true, true).includes("propose_transaction"));
+  assert.ok(!names(true, false, true).includes("find_places"), "an app that cannot draw the button is not offered the tool");
+  assert.ok(!names(true, true).includes("update_profile_name"), "an app that does not reload its profile cannot rename");
   assert.ok(!names(false).includes("find_places"));
-  assert.equal(names(false).length, TOOL_NAMES.length - 2);
+  assert.equal(names(false).length, TOOL_NAMES.length - 3);
 });
 
 test("declarations use the server's own category list, not one sent by the client", () => {

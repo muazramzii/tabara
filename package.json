@@ -47,6 +47,8 @@
   },
   "scripts": {
     "start": "expo start",
+    "phone": "node ./scripts/start.mjs phone",
+    "emu": "node ./scripts/start.mjs emu",
     "reset-project": "node ./scripts/reset-project.js",
     "android": "expo run:android",
     "ios": "expo run:ios",

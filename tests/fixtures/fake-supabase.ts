@@ -23,7 +23,7 @@ export interface FakeRow {
 
 export interface FakeDb {
   transactions: FakeRow[];
-  profiles: { id: string; income: number; savings_goal: number; budgets: Record<string, number> }[];
+  profiles: { id: string; income: number; savings_goal: number; budgets: Record<string, number>; username?: string | null }[];
 }
 
 export interface QueryLog {
@@ -54,8 +54,9 @@ export function makeFakeSupabase(db: FakeDb, opts: FakeOptions) {
 
   class Builder {
     private q: QueryLog;
-    private mode: "select" | "insert" = "select";
+    private mode: "select" | "insert" | "update" = "select";
     private payload: Partial<FakeRow> | null = null;
+    private patchPayload: Record<string, unknown> | null = null;
     private wantsOne = false;
 
     private table: "transactions" | "profiles";
@@ -70,6 +71,11 @@ export function makeFakeSupabase(db: FakeDb, opts: FakeOptions) {
     insert(payload: Partial<FakeRow>) {
       this.mode = "insert";
       this.payload = payload;
+      return this;
+    }
+    update(payload: Record<string, unknown>) {
+      this.mode = "update";
+      this.patchPayload = payload;
       return this;
     }
     eq(c: string, v: unknown) { this.q.filters.push(["eq", c, v]); return this; }
@@ -88,6 +94,18 @@ export function makeFakeSupabase(db: FakeDb, opts: FakeOptions) {
 
     private run() {
       if (opts.failWith) return { data: null, error: { code: opts.failWith, message: "boom: secret row data 12345" } };
+
+      if (this.mode === "update") {
+        // RLS on profiles: you can only change your own row, whatever the filter says.
+        log.push(this.q);
+        const mine = (db.profiles as unknown as Record<string, unknown>[]).filter(
+          (r) => r.id === opts.authUser && this.q.filters.every(([op, col, val]) => op !== "eq" || r[col] === val)
+        );
+        for (const r of mine) Object.assign(r, this.patchPayload);
+        const cols = this.q.columns === "*" ? null : this.q.columns.split(",").map((c) => c.trim());
+        const shaped = mine.map((r) => (cols ? Object.fromEntries(cols.map((c) => [c, r[c]])) : r));
+        return { data: this.wantsOne ? (shaped[0] ?? null) : shaped, error: null };
+      }
 
       if (this.mode === "insert") {
         const p = this.payload ?? {};

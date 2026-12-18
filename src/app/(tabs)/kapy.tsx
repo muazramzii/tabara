@@ -128,6 +128,7 @@ const GREETING: ChatMessage = {
 };
 
 function KapyChat({ userId }: { userId?: string }) {
+  const { refreshProfile } = useFinance();
   const insets = useSafeAreaInsets();
   const dialog = useDialog();
   const [scanning, setScanning] = useState(false);
@@ -192,6 +193,8 @@ function KapyChat({ userId }: { userId?: string }) {
       const out = await askKapy(historyForServer(conversation), contextRef.current);
       contextRef.current = out.context;
       setMessages((m) => addReply(m, out));
+      // Kapy changed the profile name: reload it so Home and Profile show the new one.
+      if (out.nameChanged) void refreshProfile();
     } catch (e: any) {
       // Messages from the data layer are already safe to show (see lib/errors.ts).
       setMessages((m) => [

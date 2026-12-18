@@ -121,6 +121,8 @@ export interface OrchestratorDeps {
   allowProposals: boolean;
   /** True when the app can show an "Open in Maps" button. Absent means false. */
   allowLinks?: boolean;
+  /** True when the app reloads its profile after a rename. Absent means false. */
+  allowRename?: boolean;
   limits?: Partial<Limits>;
 }
 
@@ -130,6 +132,8 @@ export interface ChatResult {
   context: KapyContext | null;
   /** A Maps search the app shows as a button under the reply. Absent when there is none. */
   link?: PlaceLink;
+  /** The new profile name, when this turn changed it; the app then reloads its profile. */
+  nameChanged?: string;
 }
 
 const timeout = <T>(p: Promise<T>, ms: number): Promise<T> =>
@@ -192,8 +196,9 @@ export async function runChat(
   }
 
   const allowLinks = deps.allowLinks === true;
-  const system = buildSystemPrompt({ now: startedAt, style, analysis, resolved, userName, places: allowLinks });
-  const tools = toolDeclarations(deps.allowProposals, allowLinks);
+  const allowRename = deps.allowRename === true;
+  const system = buildSystemPrompt({ now: startedAt, style, analysis, resolved, userName, places: allowLinks, rename: allowRename });
+  const tools = toolDeclarations(deps.allowProposals, allowLinks, allowRename);
   const contents: Content[] = input.history.map((m) => ({ role: m.role, parts: [{ text: m.text }] }));
 
   const truth: Truth = { rm: [], pct: [] };
@@ -201,6 +206,10 @@ export async function runChat(
   const results: Record<string, unknown>[] = [];
   let proposal: Proposal | null = null;
   let link: PlaceLink | null = null;
+  let nameChanged: string | null = null;
+  // What rides along with a reply besides its words. Absent keys, not nulls,
+  // so a reply with nothing extra is exactly what it was before these existed.
+  const extras = () => ({ ...(link ? { link } : {}), ...(nameChanged ? { nameChanged } : {}) });
   let toolTotal = 0;
   let repairs = 0;
   let claimRepairs = 0;
@@ -243,6 +252,8 @@ export async function runChat(
           const v = validateToolCall(name, fc.args, resolved);
           if (!v.ok) {
             outcome = { ok: false, result: { ok: false, error: v.error, message: "Those arguments were not valid. Fix them or answer without this tool." } };
+          } else if (v.call.name === "update_profile_name" && !allowRename) {
+            outcome = { ok: false, result: { ok: false, error: "not_available", message: "Changing the name here is not available in this version of the app. Tell them to change it on the Profile screen. Do not claim it changed." } };
           } else if (v.call.name === "find_places" && !allowLinks) {
             outcome = { ok: false, result: { ok: false, error: "not_available", message: "Place search is not available in this version of the app. Say you cannot look up places here and suggest the user search in Google Maps themselves. Do not name any shop." } };
           } else if (v.call.name === "propose_transaction" && !deps.allowProposals) {
@@ -251,7 +262,7 @@ export async function runChat(
             const t1 = deps.now();
             try {
               outcome = await timeout(
-                executeTool(v.call, { store: deps.store, now: startedAt, uuid: deps.uuid, lang: style3 }),
+                executeTool(v.call, { store: deps.store, now: startedAt, uuid: deps.uuid, lang: style3, userTexts: userTexts.slice(-2) }),
                 limits.toolTimeoutMs
               );
             } catch (e) {
@@ -275,6 +286,7 @@ export async function runChat(
           metrics.proposed = true;
         }
         if (outcome.link) link = outcome.link; // the latest search wins
+        if (outcome.nameChanged) nameChanged = outcome.nameChanged;
         if (outcome.ok) {
           collectTruth(outcome.result, truth);
           results.push(outcome.result);
@@ -292,7 +304,7 @@ export async function runChat(
     if (proposal) {
       // The reply is ours: the model's prose is not used when a card is shown.
       finish("proposal");
-      return { reply: previewText(style3), proposal, context };
+      return { reply: previewText(style3), proposal, context, ...extras() };
     }
 
     if (claimsRecorded(text)) {
@@ -329,24 +341,24 @@ export async function runChat(
       }
       metrics.grounding.fellBack = true;
       finish("grounding_fallback");
-      return { reply: fallback(), proposal: null, context, ...(link ? { link } : {}) };
+      return { reply: fallback(), proposal: null, context, ...extras() };
     }
 
     if (!text) {
       finish("rounds_exhausted");
-      return { reply: fallback(), proposal: null, context, ...(link ? { link } : {}) };
+      return { reply: fallback(), proposal: null, context, ...extras() };
     }
 
     finish(claimRepairs > 0 ? "claim_repaired" : repairs > 0 ? "grounding_repaired" : metrics.outcome === "tool_budget_exhausted" ? "tool_budget_exhausted" : "ok");
-    return { reply: text, proposal: null, context, ...(link ? { link } : {}) };
+    return { reply: text, proposal: null, context, ...extras() };
   }
 
   // Out of rounds without a final answer.
   if (proposal) {
     finish("proposal");
-    return { reply: previewText(style3), proposal, context };
+    return { reply: previewText(style3), proposal, context, ...extras() };
   }
   finish(metrics.outcome === "tool_budget_exhausted" ? "tool_budget_exhausted" : "rounds_exhausted");
-  return { reply: fallback(), proposal: null, context, ...(link ? { link } : {}) };
+  return { reply: fallback(), proposal: null, context, ...extras() };
 }
 

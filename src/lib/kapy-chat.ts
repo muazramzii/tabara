@@ -134,11 +134,24 @@ export function parseLink(raw: unknown): PlaceLink | null {
   return { label, url: raw.url };
 }
 
+// The same rules as the sign-up name (validateUsername) and the server's
+// cleanDisplayName: a plain display name, 2 to 20 characters.
+const PLAIN_NAME = /^[\p{L}\p{N} '._-]+$/u;
+
+/** The new profile name from a reply, or null if it is not a plain name. */
+export function parseNameChange(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const name = raw.trim();
+  return name.length >= 2 && name.length <= 20 && PLAIN_NAME.test(name) ? name : null;
+}
+
 export interface ParsedReply {
   reply: string;
   context: Record<string, unknown> | null;
   proposal: Proposal | null;
   link?: PlaceLink | null;
+  /** Set when this reply changed the profile name, so the app reloads its profile. */
+  nameChanged?: string;
 }
 
 /** The chat endpoint's response. A reply with no text is not a reply. */
@@ -147,11 +160,13 @@ export function parseReply(raw: unknown): ParsedReply | null {
   const reply = typeof raw.reply === "string" ? raw.reply.trim() : "";
   if (!reply) return null;
   const link = parseLink(raw.link);
+  const nameChanged = parseNameChange(raw.nameChanged);
   return {
     reply,
     context: isObj(raw.context) ? raw.context : null,
     proposal: parseProposal(raw.proposal),
     ...(link ? { link } : {}),
+    ...(nameChanged ? { nameChanged } : {}),
   };
 }
 

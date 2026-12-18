@@ -31,6 +31,7 @@ import {
 import { searchKnowledge } from "./knowledge.ts";
 import { money } from "./money.ts";
 import { buildPlaceLink, type PlaceLink } from "./places.ts";
+import { renameRequested } from "./rename.ts";
 import { mustResolve, mytParts, recentMonthSpecs, type ResolvedPeriod } from "./period.ts";
 import { StoreError, type FinanceStore } from "./store.ts";
 import type { ValidatedCall } from "./tools.ts";
@@ -41,6 +42,8 @@ export interface ExecDeps {
   uuid: () => string;
   /** The reply style, which picks the language of knowledge passages. */
   lang: "en" | "ms" | "manglish";
+  /** The person's latest messages, as they typed them. Used to check a rename was asked for. */
+  userTexts?: string[];
 }
 
 export interface ToolOutcome {
@@ -51,6 +54,8 @@ export interface ToolOutcome {
   proposal?: Proposal;
   /** Present only for a successful find_places: the button the app shows. */
   link?: PlaceLink;
+  /** Present only after the profile name was changed: the app reloads its profile. */
+  nameChanged?: string;
   /** The read could not be completed in full. */
   truncated?: boolean;
   /** A database/store failure, for telemetry. */
@@ -234,6 +239,51 @@ export async function executeTool(call: ValidatedCall, deps: ExecDeps): Promise<
               figures: h.figures,
               officialPointers: h.officialPointers,
             })),
+          },
+        };
+      }
+
+      case "update_profile_name": {
+        // The model proposes a name; it is used only if the person's own words ask for it.
+        if (!renameRequested(deps.userTexts ?? [], call.newName)) {
+          return {
+            ok: false,
+            result: {
+              ok: false,
+              error: "not_requested",
+              message:
+                "The name was not changed: the user's own message does not ask for that name. Do not claim it changed. If they did want a new name, ask what to change it to.",
+            },
+          };
+        }
+        let changed: boolean;
+        try {
+          changed = await store.setName(call.newName);
+        } catch (e) {
+          if (e instanceof StoreError) {
+            return {
+              ok: false,
+              storeError: e.code,
+              result: { ok: false, error: "save_failed", message: "The name could not be saved right now. Say so and ask them to try again, or to change it on the Profile screen. Do not claim it changed." },
+            };
+          }
+          throw e;
+        }
+        if (!changed) {
+          return {
+            ok: false,
+            result: { ok: false, error: "no_profile", message: "There is no profile to change yet. Do not claim it changed; suggest the Profile screen." },
+          };
+        }
+        return {
+          ok: true,
+          nameChanged: call.newName,
+          result: {
+            ok: true,
+            tool: call.name,
+            status: "name_changed",
+            name: call.newName,
+            message: `Their profile name is now ${call.newName}. Confirm in a few words, using only the name, for example "Okay, ${call.newName}!". Do not mention profiles or the app.`,
           },
         };
       }

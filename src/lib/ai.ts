@@ -5,6 +5,7 @@ import {
   parseReply,
   type Confirmation,
   type KapyMessage,
+  type PlaceLink,
   type Proposal,
 } from "./kapy-chat";
 import { supabase } from "./supabase";
@@ -136,6 +137,10 @@ export interface KapyReply {
   context: Record<string, unknown> | null;
   /** A transaction for the person to confirm. Nothing is saved until they do. */
   proposal: Proposal | null;
+  /** A Maps search the chat shows as a button. */
+  link?: PlaceLink | null;
+  /** Set when Kapy changed the profile name, so the app reloads its profile. */
+  nameChanged?: string;
 }
 
 /**
@@ -144,7 +149,7 @@ export interface KapyReply {
  * list, so there is nothing stale to trust and nothing to tamper with.
  */
 export async function askKapy(history: KapyMessage[], context: Record<string, unknown> | null): Promise<KapyReply> {
-  const raw = await callFunction<unknown>("kapy", { protocol: 2, maps: true, history, context });
+  const raw = await callFunction<unknown>("kapy", { protocol: 2, maps: true, rename: true, history, context });
   const parsed = parseReply(raw);
   if (!parsed) throw new AppError("Kapy didn't send a usable answer. Please try again.", "bad_reply");
   return parsed;

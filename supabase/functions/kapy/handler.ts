@@ -160,13 +160,15 @@ export async function handleKapy(req: Request, deps: KapyDeps): Promise<Response
         allowProposals: protocol === 2,
         // Only an app that says it can draw the button gets the tool.
         allowLinks: protocol === 2 && body.maps === true,
+        // Same rule: only an app that reloads its profile afterwards may rename.
+        allowRename: protocol === 2 && body.rename === true,
         limits: LIMITS,
       },
       metrics
     );
     metrics.quotaUnavailable = q.allowed && q.unavailable;
     emit(deps.log, metrics);
-    return json({ reply: out.reply, context: out.context, proposal: out.proposal, link: out.link ?? null, protocol: 2 });
+    return json({ reply: out.reply, context: out.context, proposal: out.proposal, link: out.link ?? null, nameChanged: out.nameChanged ?? null, protocol: 2 });
   } catch (e) {
     return modelFailure(deps, metrics, e, replyStyle, context);
   }
