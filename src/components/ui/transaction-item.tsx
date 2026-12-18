@@ -2,6 +2,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { colorForCategory, theme } from "../../constants/theme";
 import type { Transaction } from "../../lib/db";
+import { isPdfPath } from "../../lib/receipt-path";
 import { cat, fmtDateShort, fmtSigned } from "../../lib/format";
 
 // One transaction row. This JSX was duplicated verbatim in Home and History;
@@ -37,9 +38,19 @@ export function TransactionItem({
         <Text style={styles.title} numberOfLines={1}>
           {title}
         </Text>
-        <Text style={styles.subtitle} numberOfLines={1}>
-          {subtitle}
-        </Text>
+        <View style={styles.subRow}>
+          {!!txn.receiptPath && (
+            <Ionicons
+              name={isPdfPath(txn.receiptPath) ? "document-text-outline" : "receipt-outline"}
+              size={13}
+              color={theme.muted}
+              accessibilityLabel={isPdfPath(txn.receiptPath) ? "Has a PDF attached" : "Has a receipt photo"}
+            />
+          )}
+          <Text style={[styles.subtitle, styles.subText]} numberOfLines={1}>
+            {subtitle}
+          </Text>
+        </View>
       </View>
 
       <Text
@@ -94,5 +105,7 @@ const styles = StyleSheet.create({
   body: { flex: 1 },
   title: { fontSize: theme.size.body, fontWeight: "700", color: theme.text },
   subtitle: { fontSize: theme.size.caption, color: theme.muted, marginTop: 2 },
+  subRow: { flexDirection: "row", alignItems: "center", gap: 4, marginTop: 2 },
+  subText: { flex: 1, marginTop: 0 },
   amount: { fontSize: theme.size.body, fontWeight: "800" },
 });

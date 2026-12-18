@@ -1,11 +1,12 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
-import { useRef, useState } from "react";
+import { router } from "expo-router";
+import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  Alert,
   Image,
   KeyboardAvoidingView,
+  Linking,
   Platform,
   Pressable,
   ScrollView,
@@ -13,15 +14,32 @@ import {
   Text,
   TextInput,
   View,
+  type ScrollViewInstance
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ProgressBar } from "../../components/ui/cards";
+import { useDialog } from "../../components/ui/app-dialog";
+import { ProposalCardView } from "../../components/ui/proposal-card";
 import { RichText } from "../../components/ui/rich-text";
-import { CATEGORIES } from "../../constants/categories";
 import { TAB_BAR_HEIGHT, theme } from "../../constants/theme";
-import { askKapy, scanReceipt, type KapyMessage } from "../../lib/ai";
+import { askKapy, confirmKapyTransaction, scanReceipt } from "../../lib/ai";
+import { useAuth } from "../../lib/auth-context";
+import { deleteTransaction } from "../../lib/db";
 import { useFinance } from "../../lib/finance-context";
 import { cat, fmt, isThisMonth } from "../../lib/format";
+import {
+  addReply,
+  canCancel,
+  historyForServer,
+  isMapsSearchUrl,
+  updateCard,
+  type ChatMessage,
+  type ProposalCard,
+} from "../../lib/kapy-chat";
+import { loadKapyChat, saveKapyChat } from "../../lib/kapy-storage";
+import { documentProblem, pickDocument } from "../../lib/pick-document";
+import { saveScan } from "../../lib/scan-save";
+import { isClearRead, isPdfFile, type ScanFile } from "../../lib/scan-rules";
 
 const capyAvatar = require("../../assets/capy-chill.png");
 
@@ -94,88 +112,261 @@ function SpendingReview() {
   );
 }
 
-// A chat message may carry a photo the user attached. The extra field is
-// local to this screen — the Edge Function only ever reads role and text.
-type ChatMessage = KapyMessage & { image?: string };
-
+// The chat (messages and the server's conversation context) lives in this
+// screen's state. Keying it by the signed-in account means a different account
+// always gets a brand-new conversation, never the previous person's messages.
+// What Kapy can see of the data is settled on the server by the caller's own
+// token, so this is about not showing one person's chat to another.
 export default function Kapy() {
+  const { user } = useAuth();
+  return <KapyChat key={user?.id ?? "signed-out"} userId={user?.id} />;
+}
+
+const GREETING: ChatMessage = {
+  role: "model",
+  text: "Hey, I'm Kapy 🦫 your money buddy. Ask me anything, or tap a quick question below 👇",
+};
+
+function KapyChat({ userId }: { userId?: string }) {
+  const { refreshProfile } = useFinance();
   const insets = useSafeAreaInsets();
-  const { derived, transactions } = useFinance();
+  const dialog = useDialog();
   const [scanning, setScanning] = useState(false);
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    {
-      role: "model",
-      text: "Hey, I'm Kapy 🦫 your money buddy. Ask me anything, or tap a quick question below 👇",
-    },
-  ]);
+  const [messages, setMessages] = useState<ChatMessage[]>([GREETING]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
-  const scrollRef = useRef<ScrollView>(null);
+  // False until the saved conversation has been read, so the greeting can never
+  // be written over it and nothing is sent before it is in place.
+  const [hydrated, setHydrated] = useState(!userId);
+  const scrollRef = useRef<ScrollViewInstance>(null);
 
-  // ── unchanged: summary sent to the Edge Function ─────────
-  const buildSummary = () => {
-    const now = new Date();
-    const map = new Map<string, number>();
-    transactions.forEach((t) => {
-      if (
-        t.type === "expense" &&
-        t.date.getMonth() === now.getMonth() &&
-        t.date.getFullYear() === now.getFullYear()
-      ) {
-        map.set(t.category, (map.get(t.category) ?? 0) + t.amount);
+  // What the server asked us to remember about the conversation (which period
+  // and category it was about). Opaque to this screen: it is handed back as it
+  // arrived, and holds no amounts or text. A ref, so a reply that lands between
+  // two renders is never lost.
+  const contextRef = useRef<Record<string, unknown> | null>(null);
+
+  // Bring back this account's conversation from the phone.
+  useEffect(() => {
+    if (!userId) return;
+    let alive = true;
+    loadKapyChat(userId).then((stored) => {
+      if (!alive) return;
+      if (stored) {
+        contextRef.current = stored.context;
+        setMessages(stored.messages);
       }
+      setHydrated(true);
     });
-    const top = [...map.entries()]
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 3)
-      .map(
-        ([id, amt]) =>
-          `${CATEGORIES.find((c) => c.id === id)?.label ?? id}: RM ${amt.toFixed(2)}`
-      )
-      .join(", ");
-    return [
-      `Monthly income: RM ${derived.income}`,
-      `Savings goal: RM ${derived.savingsGoal}`,
-      `Spendable budget this month: RM ${derived.budget}`,
-      `Spent so far: RM ${derived.spent.toFixed(2)}`,
-      `Remaining: RM ${derived.remaining.toFixed(2)}`,
-      top ? `Top spending: ${top}` : "No spending logged yet this month.",
-    ].join("\n");
+    return () => {
+      alive = false;
+    };
+  }, [userId]);
+
+  // Keep it there as the conversation changes.
+  useEffect(() => {
+    if (!userId || !hydrated) return;
+    void saveKapyChat(userId, messages, contextRef.current);
+  }, [userId, hydrated, messages]);
+
+  const clearChat = async () => {
+    const pick = await dialog.show({
+      title: "Clear this chat?",
+      message: "The conversation will be removed from this phone. Your transactions are not affected.",
+      mood: "careful",
+      buttons: [
+        { key: "clear", label: "Clear chat", tone: "destructive" },
+        { key: "keep", label: "Keep chat", tone: "secondary" },
+      ],
+    });
+    if (pick !== "clear") return;
+    contextRef.current = null;
+    setMessages([GREETING]);
   };
 
-  // ── unchanged: send logic ────────────────────────────────
+  // Card ids with a confirmation in flight, so a double tap cannot send two.
+  const confirming = useRef(new Set<string>());
+
+  /** Sends the conversation and shows Kapy's answer, or a safe error. */
+  const ask = async (conversation: ChatMessage[]) => {
+    try {
+      const out = await askKapy(historyForServer(conversation), contextRef.current);
+      contextRef.current = out.context;
+      setMessages((m) => addReply(m, out));
+      // Kapy changed the profile name: reload it so Home and Profile show the new one.
+      if (out.nameChanged) void refreshProfile();
+    } catch (e: any) {
+      // Messages from the data layer are already safe to show (see lib/errors.ts).
+      setMessages((m) => [
+        ...m,
+        { role: "model", text: "⚠️ " + (e?.message ?? "Something went wrong. Please try again.") },
+      ]);
+    }
+  };
+
   const sendMessage = async (text: string) => {
     const t = text.trim();
-    if (!t || loading) return;
+    if (!t || loading || !hydrated) return;
     const next: ChatMessage[] = [...messages, { role: "user", text: t }];
     setMessages(next);
     setInput("");
     setLoading(true);
     try {
-      const reply = await askKapy(next, buildSummary());
-      setMessages((m) => [...m, { role: "model", text: reply }]);
-    } catch (e: any) {
-      setMessages((m) => [
-        ...m,
-        { role: "model", text: "⚠️ " + (e?.message ?? String(e)) },
-      ]);
+      await ask(next);
     } finally {
       setLoading(false);
     }
   };
 
+  /** Opens a Maps search. Only the address the server builds is ever opened. */
+  const openMaps = async (url: string) => {
+    try {
+      if (!isMapsSearchUrl(url)) throw new Error("not a maps link");
+      await Linking.openURL(url);
+    } catch {
+      await dialog.show({
+        title: "Maps could not be opened",
+        message: "Your phone could not open Google Maps. Please check that a browser or the Maps app is installed, then try again.",
+        mood: "sad",
+      });
+    }
+  };
+
+  /** The person tapped Confirm. Saves through the server, then shows what the database stored. */
+  const confirmCard = async (card: ProposalCard) => {
+    const id = card.data.requestId;
+    if (confirming.current.has(id)) return;
+    confirming.current.add(id);
+    setMessages((m) => updateCard(m, id, (c) => ({ ...c, state: "saving", error: undefined })));
+    try {
+      const r = await confirmKapyTransaction(card.data);
+      setMessages((m) =>
+        updateCard(m, id, (c) => ({
+          ...c,
+          state: r.status === "recorded" ? "saved" : "already_saved",
+          saved: r.transaction ?? undefined,
+        }))
+      );
+    } catch (e: any) {
+      setMessages((m) =>
+        updateCard(m, id, (c) => ({
+          ...c,
+          state: "failed",
+          error: (e?.message ?? "Couldn't save that.") + " Nothing was saved.",
+        }))
+      );
+    } finally {
+      confirming.current.delete(id);
+    }
+  };
+
+  const cancelCard = (id: string) =>
+    setMessages((m) => (canCancel(m, id) ? updateCard(m, id, (c) => ({ ...c, state: "cancelled" })) : m));
+
+  /** Adds a line from Kapy without asking the server: the result of something done on the phone. */
+  const say = (text: string) => setMessages((m) => [...m, { role: "model", text }]);
+
   /**
-   * Attach a receipt photo. Runs it through the same scan-receipt Edge
-   * Function the Add screen uses, then tells Kapy what was found so it can
-   * record it with its add_transaction tool.
+   * A receipt, payslip or transfer notice, as a photo or a PDF. It is read by
+   * the same scan-receipt function the Add screen uses. A clear read is saved
+   * straight away, with the file attached as proof and shown in History. A
+   * shaky or incomplete read is not: it is handed to Kapy, which proposes an
+   * entry for the person to confirm.
    */
-  const attachReceipt = async (source: "camera" | "library") => {
+  const processFile = async (file: ScanFile, shown: ChatMessage) => {
+    const withFile: ChatMessage[] = [...messages, shown];
+    setMessages(withFile);
+    setScanning(true);
+
+    try {
+      const r = await scanReceipt(file.base64, file.mime ?? "image/jpeg");
+
+      if (isClearRead(r) && r.amount && userId) {
+        const saved = await saveScan(userId, file, r);
+        setScanning(false);
+        const choice = await dialog.show({
+          title: saved.title,
+          message: saved.lines.join("\n"),
+          mood: "party",
+          buttons: [
+            { key: "history", label: "View in History", tone: "primary" },
+            { key: "undo", label: "Undo this entry", tone: "secondary" },
+          ],
+        });
+        if (choice === "undo") {
+          try {
+            await deleteTransaction(userId, saved.id);
+            say("I removed that entry. Nothing was saved.");
+          } catch {
+            say(`${saved.title}. ${saved.lines.join(" ")} It could not be removed here, so please delete it from History.`);
+          }
+        } else {
+          say(`${saved.title}. ${saved.lines.join(" ")}`);
+          if (choice === "history") router.navigate("/(tabs)/history");
+        }
+        return;
+      }
+
+      const label = cat(r.category)?.label ?? r.category;
+      // Pass the document's own date along in YYYY-MM-DD so Kapy files it on the
+      // day it happened. Without this every scan lands as today.
+      const isoDate = r.date
+        ? `${r.date.getFullYear()}-${String(r.date.getMonth() + 1).padStart(2, "0")}-${String(
+            r.date.getDate()
+          ).padStart(2, "0")}`
+        : "";
+      // The merchant name is text read off a document, so it is kept inside a
+      // labelled block rather than woven into the sentence asking Kapy to record
+      // something. Interpolated mid-sentence, a crafted document reads as part of
+      // the request; fenced off, it reads as a value. The server strips the
+      // delimiters from it, so the block can't be closed early.
+      const income = r.type === "income";
+      const text = r.amount
+        ? (income
+            ? "I just scanned a document showing money I received. Please record it as income for me.\n"
+            : "I just scanned a receipt. Please record it for me.\n") +
+          `<<RECEIPT>>\n` +
+          `type: ${r.type}\n` +
+          `amount: RM ${r.amount.toFixed(2)}\n` +
+          `category: ${label}\n` +
+          (isoDate ? `date: ${isoDate}\n` : "") +
+          (r.merchant ? `merchant: ${r.merchant}\n` : "") +
+          `<</RECEIPT>>`
+        : "I scanned a document but the amount wasn't readable. What should I do?";
+
+      const next: ChatMessage[] = [...withFile, { role: "user", text }];
+      setMessages(next);
+      setScanning(false);
+      setLoading(true);
+      await ask(next);
+    } catch (e: any) {
+      say("Sorry, that file could not be scanned. " + (e?.message ?? "Please try again."));
+    } finally {
+      setScanning(false);
+      setLoading(false);
+    }
+  };
+
+  const attachPhoto = async (source: "camera" | "library") => {
     const perm =
       source === "camera"
         ? await ImagePicker.requestCameraPermissionsAsync()
         : await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!perm.granted) {
-      Alert.alert("Permission needed", "Allow access to use this.");
+      // iOS asks only once; after a refusal the only way back is Settings.
+      const choice = await dialog.show({
+        title: "Permission required",
+        message:
+          source === "camera"
+            ? "Camera access is turned off. Please allow it in Settings to photograph a document."
+            : "Photo access is turned off. Please allow it in Settings to choose a document.",
+        mood: "careful",
+        buttons: [
+          { key: "settings", label: "Open Settings", tone: "primary" },
+          { key: "later", label: "Not now", tone: "secondary" },
+        ],
+      });
+      if (choice === "settings") Linking.openSettings();
       return;
     }
 
@@ -192,78 +383,54 @@ export default function Kapy() {
     if (result.canceled) return;
     const asset = result.assets[0];
     if (!asset.base64) {
-      Alert.alert("Oops", "Couldn't read that image.");
+      await dialog.show({
+        title: "Image could not be read",
+        message: "That image could not be processed. Please choose a different photo.",
+        mood: "sad",
+      });
       return;
     }
-
     // Show the photo straight away so the chat feels responsive.
-    const withPhoto: ChatMessage[] = [
-      ...messages,
-      { role: "user", text: "", image: asset.uri },
-    ];
-    setMessages(withPhoto);
-    setScanning(true);
+    await processFile(
+      { base64: asset.base64, mime: asset.mimeType ?? undefined, uri: asset.uri },
+      { role: "user", text: "", image: asset.uri }
+    );
+  };
 
-    try {
-      const r = await scanReceipt(asset.base64, asset.mimeType ?? "image/jpeg");
-
-      const label = cat(r.category)?.label ?? r.category;
-      // Pass the receipt's own date along in YYYY-MM-DD so Kapy files it on
-      // the day it happened. Without this every scan lands as today, which is
-      // wrong the moment you photograph a receipt from earlier in the week.
-      // Plain YYYY-MM-DD, which is exactly what add_transaction's date
-      // parameter expects — no prose for the model to reinterpret.
-      const isoDate = r.date
-        ? `${r.date.getFullYear()}-${String(r.date.getMonth() + 1).padStart(2, "0")}-${String(
-            r.date.getDate()
-          ).padStart(2, "0")}`
-        : "";
-      // The merchant name is text read off a photograph, so it is kept inside
-      // a labelled block rather than woven into the sentence asking Kapy to
-      // record something. Interpolated mid-sentence, a crafted receipt reads
-      // as part of the request; fenced off, it reads as a value. The server
-      // strips the delimiters from it, so the block can't be closed early.
-      const text = r.amount
-        ? `I just scanned a receipt. Please record it for me.\n` +
-          `<<RECEIPT>>\n` +
-          `amount: RM ${r.amount.toFixed(2)}\n` +
-          `category: ${label}\n` +
-          (isoDate ? `date: ${isoDate}\n` : "") +
-          (r.merchant ? `merchant: ${r.merchant}\n` : "") +
-          `<</RECEIPT>>`
-        : "I scanned a receipt but the total wasn't readable. What should I do?";
-
-      const next: ChatMessage[] = [...withPhoto, { role: "user", text }];
-      setMessages(next);
-      setScanning(false);
-      setLoading(true);
-
-      // Photo-only bubbles carry no text, so drop them before sending.
-      const reply = await askKapy(
-        next.filter((m) => m.text.trim().length > 0),
-        buildSummary()
-      );
-      setMessages((m) => [...m, { role: "model", text: reply }]);
-    } catch (e: any) {
-      setMessages((m) => [
-        ...m,
-        { role: "model", text: "⚠️ " + (e?.message ?? String(e)) },
-      ]);
-    } finally {
-      setScanning(false);
-      setLoading(false);
+  const attachDocument = async () => {
+    const picked = await pickDocument();
+    if (!picked.ok) {
+      if (picked.reason !== "canceled") await dialog.show({ ...documentProblem(picked.reason), mood: "sad" });
+      return;
     }
+    const f = picked.file;
+    await processFile(f, {
+      role: "user",
+      text: isPdfFile(f) ? `Attached a PDF: ${f.name ?? "document"}` : "",
+      image: isPdfFile(f) ? undefined : f.uri,
+    });
   };
 
-  const onAttachPress = () => {
-    Alert.alert("Attach a receipt", "Choose a source", [
-      { text: "Take photo", onPress: () => attachReceipt("camera") },
-      { text: "Choose from gallery", onPress: () => attachReceipt("library") },
-      { text: "Cancel", style: "cancel" },
-    ]);
+  // Our own dialog rather than Alert.alert (Android shows at most three
+  // buttons), with a pause so iOS can finish closing it before a picker opens.
+  const onAttachPress = async () => {
+    const pick = await dialog.show({
+      title: "Attach a receipt or document",
+      message: "Receipts, payslips and transfer notices are saved for you.",
+      mood: "chill",
+      buttons: [
+        { key: "camera", label: "Take photo", tone: "primary" },
+        { key: "library", label: "Choose from gallery", tone: "secondary" },
+        { key: "file", label: "Choose a PDF or file", tone: "secondary" },
+        { key: "cancel", label: "Cancel", tone: "secondary" },
+      ],
+    });
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    if (pick === "camera" || pick === "library") await attachPhoto(pick);
+    else if (pick === "file") await attachDocument();
   };
 
-  const busy = loading || scanning;
+  const busy = loading || scanning || !hydrated;
 
   return (
     <KeyboardAvoidingView
@@ -275,9 +442,11 @@ export default function Kapy() {
       // stayed put and the keyboard covered it. Leaving behavior undefined
       // meant this component did nothing at all on Android.
       behavior="padding"
-      // The composer sits above the tab bar, and the keyboard covers both.
-      // Without this offset it lifts by the wrong amount and leaves a gap.
-      keyboardVerticalOffset={TAB_BAR_HEIGHT}
+      // This screen already stops at the top of the tab bar, so on iOS the
+      // overlap with the keyboard is measured correctly without an offset;
+      // adding the tab bar height left a gap of that size above the keyboard.
+      // Android keeps the offset it had: not re-checked on a device.
+      keyboardVerticalOffset={Platform.OS === "ios" ? 0 : TAB_BAR_HEIGHT}
     >
       {/* Header */}
       <View style={[styles.header, { paddingTop: insets.top + theme.space.sm }]}>
@@ -289,6 +458,17 @@ export default function Kapy() {
             <Text style={styles.headerSub}>Kapy · sees your real spending</Text>
           </View>
         </View>
+        <Pressable
+          style={({ pressed }) => [
+            styles.clearBtn,
+            (pressed || busy || messages.length <= 1) && { opacity: 0.4 },
+          ]}
+          onPress={clearChat}
+          disabled={busy || messages.length <= 1}
+          accessibilityLabel="Clear chat"
+        >
+          <Ionicons name="trash-outline" size={20} color={theme.primary} />
+        </Pressable>
       </View>
 
       <ScrollView
@@ -301,8 +481,8 @@ export default function Kapy() {
         <SpendingReview />
 
         {messages.map((m, i) => (
+          <View key={i} style={styles.block}>
           <View
-            key={i}
             style={[styles.row, m.role === "user" ? styles.rowRight : styles.rowLeft]}
           >
             {m.role === "model" && <Image source={capyAvatar} style={styles.avatar} />}
@@ -334,6 +514,26 @@ export default function Kapy() {
               )}
             </View>
           </View>
+          {!!m.link && (
+            <Pressable
+              onPress={() => openMaps(m.link!.url)}
+              style={({ pressed }) => [styles.mapsButton, pressed && { opacity: 0.85 }]}
+              accessibilityRole="link"
+              accessibilityLabel={m.link.label}
+            >
+              <Ionicons name="location" size={18} color={theme.onDark} />
+              <Text style={styles.mapsButtonText}>{m.link.label}</Text>
+              <Ionicons name="open-outline" size={16} color={theme.onDark} />
+            </Pressable>
+          )}
+          {!!m.card && (
+            <ProposalCardView
+              card={m.card}
+              onConfirm={() => confirmCard(m.card!)}
+              onCancel={() => cancelCard(m.card!.data.requestId)}
+            />
+          )}
+          </View>
         ))}
 
         {loading && (
@@ -341,7 +541,7 @@ export default function Kapy() {
             <Image source={capyAvatar} style={styles.avatar} />
             <View style={[styles.bubble, styles.kapyBubble, styles.typing]}>
               <ActivityIndicator size="small" color={theme.accent} />
-              <Text style={styles.typingText}>Kapy is thinking…</Text>
+              <Text style={styles.typingText}>Kapy is checking your numbers…</Text>
             </View>
           </View>
         )}
@@ -360,7 +560,7 @@ export default function Kapy() {
             key={q}
             style={({ pressed }) => [styles.chip, pressed && { opacity: 0.6 }]}
             onPress={() => sendMessage(q)}
-            disabled={loading}
+            disabled={busy}
           >
             <Text style={styles.chipText}>{q}</Text>
           </Pressable>
@@ -372,7 +572,7 @@ export default function Kapy() {
           style={({ pressed }) => [styles.attachBtn, (busy || pressed) && { opacity: 0.5 }]}
           onPress={onAttachPress}
           disabled={busy}
-          accessibilityLabel="Attach a receipt photo"
+          accessibilityLabel="Attach a receipt or document"
         >
           {scanning ? (
             <ActivityIndicator size="small" color={theme.primary} />
@@ -401,12 +601,21 @@ export default function Kapy() {
           <Ionicons name="arrow-up" size={20} color={theme.onDark} />
         </Pressable>
       </View>
+      {dialog.element}
     </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: theme.bg },
+  clearBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: theme.accentSoft,
+  },
 
   header: {
     flexDirection: "row",
@@ -468,10 +677,24 @@ const styles = StyleSheet.create({
     marginTop: theme.space.md,
   },
 
+  block: { gap: theme.space.sm },
   row: { flexDirection: "row", alignItems: "flex-end", gap: theme.space.sm },
   rowLeft: { justifyContent: "flex-start" },
   rowRight: { justifyContent: "flex-end" },
   avatar: { width: 30, height: 30, borderRadius: 15, backgroundColor: theme.accentSoft },
+  mapsButton: {
+    alignSelf: "flex-start",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.space.sm,
+    marginLeft: 30 + theme.space.sm,
+    marginTop: theme.space.sm,
+    paddingHorizontal: theme.space.base,
+    paddingVertical: theme.space.md,
+    borderRadius: theme.radius.lg,
+    backgroundColor: theme.primary,
+  },
+  mapsButtonText: { fontSize: theme.size.body, fontWeight: "700", color: theme.onDark },
   bubble: { maxWidth: "78%", paddingHorizontal: 14, paddingVertical: 11, borderRadius: 18 },
   kapyBubble: {
     backgroundColor: theme.accentSoft,
@@ -485,7 +708,9 @@ const styles = StyleSheet.create({
   typing: { flexDirection: "row", alignItems: "center", gap: theme.space.sm },
   typingText: { fontSize: theme.size.label, color: theme.muted },
 
-  chipsScroll: { maxHeight: 50, flexGrow: 0 },
+  // flexShrink 0: otherwise the open keyboard squashes the chips until their
+  // labels are clipped away.
+  chipsScroll: { maxHeight: 50, flexGrow: 0, flexShrink: 0 },
   chips: { paddingHorizontal: theme.space.md, paddingBottom: theme.space.sm, gap: theme.space.sm },
   chip: {
     backgroundColor: theme.card,

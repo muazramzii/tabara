@@ -5,7 +5,9 @@ import { useState } from "react";
 import {
   ActivityIndicator,
   Alert,
+  Image,
   KeyboardAvoidingView,
+  Linking,
   Platform,
   Pressable,
   ScrollView,
@@ -15,6 +17,7 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useDialog } from "../../components/ui/app-dialog";
 import { CategoryField } from "../../components/ui/category-field";
 import { Segmented } from "../../components/ui/controls";
 import { DateField } from "../../components/ui/date-field";
@@ -22,12 +25,20 @@ import { categoriesFor } from "../../constants/categories";
 import { theme } from "../../constants/theme";
 import { scanReceipt } from "../../lib/ai";
 import { useAuth } from "../../lib/auth-context";
-import { addTransaction, type TxnType } from "../../lib/db";
+import { addTransaction, deleteTransaction, type TxnType } from "../../lib/db";
 import { cat, fmtDate, isThisMonth, monthLabel } from "../../lib/format";
+import { documentProblem, pickDocument } from "../../lib/pick-document";
+import { uploadReceipt } from "../../lib/receipts";
+import { saveScan } from "../../lib/scan-save";
+import { isClearRead, isPdfFile, type ScanFile } from "../../lib/scan-rules";
+
+// A photo or PDF chosen in this screen, kept in memory until the transaction is saved.
+type Photo = ScanFile;
 
 export default function Add() {
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
+  const dialog = useDialog();
   const [type, setType] = useState<TxnType>("expense");
   const [amount, setAmount] = useState("");
   const [category, setCategory] = useState<string>("food");
@@ -35,6 +46,8 @@ export default function Add() {
   const [date, setDate] = useState(new Date());
   const [saving, setSaving] = useState(false);
   const [scanning, setScanning] = useState(false);
+  // Optional proof: a receipt for an expense, a payslip or transfer notice for income.
+  const [receipt, setReceipt] = useState<Photo | null>(null);
 
   // Expenses and income need different category lists — filing a salary under
   // "Food & Drink" skewed the donut and the needs/wants split.
@@ -60,25 +73,47 @@ export default function Add() {
     }
     setSaving(true);
     try {
+      // Upload first so the row can point at the file. A failed upload must
+      // not silently drop the photo, so ask before saving without it.
+      let receiptPath: string | undefined;
+      if (receipt) {
+        try {
+          receiptPath = await uploadReceipt(user.id, receipt.base64, receipt.mime);
+        } catch {
+          const choice = await dialog.show({
+            title: "File could not be attached",
+            message:
+              "The file could not be uploaded. Would you like to save the transaction without it?",
+            mood: "careful",
+            buttons: [
+              { key: "save", label: "Save without it", tone: "primary" },
+              { key: "cancel", label: "Cancel", tone: "secondary" },
+            ],
+          });
+          if (choice !== "save") return;
+        }
+      }
       await addTransaction(user.id, {
         amount: amt,
         type,
         category,
         note: note.trim(),
         date,
+        receiptPath,
       });
       setAmount("");
       setNote("");
+      setReceipt(null);
 
       // Saving used to navigate away in silence. That is fine when the entry
-      // lands in the current month — you see the balance move. When it does
-      // not, the app looked like it had ignored you, so say where it went.
+      // lands in the current month — you see the month's figures move. When it
+      // does not, only the balance changes, so say where the entry went.
       if (!isThisMonth(date)) {
         Alert.alert(
           "Saved to " + monthLabel(date),
-          `RM ${amt.toFixed(2)} was recorded on ${fmtDate(date)}. Your ` +
-            `${monthLabel(new Date())} totals are unchanged — open History and ` +
-            `switch month to see it.`,
+          `RM ${amt.toFixed(2)} was recorded on ${fmtDate(date)}. It counts toward ` +
+            `your balance, but not toward your ${monthLabel(new Date())} totals. ` +
+            `You can see it in History.`,
           [{ text: "OK", onPress: () => router.navigate("/(tabs)") }]
         );
         return;
@@ -92,15 +127,31 @@ export default function Add() {
     }
   };
 
-  // ── unchanged: receipt scanning ──────────────────────────
-  const pickAndScan = async (source: "camera" | "library") => {
+  // ── photos ───────────────────────────────────────────────
+  // Shared by "Scan a receipt" and "Attach a photo". Returns null when the
+  // person backs out or access is refused.
+  const pickPhoto = async (source: "camera" | "library"): Promise<Photo | null> => {
     const perm =
       source === "camera"
         ? await ImagePicker.requestCameraPermissionsAsync()
         : await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!perm.granted) {
-      Alert.alert("Permission needed", "Allow access to use this.");
-      return;
+      // iOS asks only once; after a refusal the only way back is Settings, so
+      // say so and offer to open it.
+      const choice = await dialog.show({
+        title: "Permission required",
+        message:
+          source === "camera"
+            ? "Camera access is turned off. Please allow it in Settings to photograph a receipt."
+            : "Photo access is turned off. Please allow it in Settings to choose a receipt.",
+        mood: "careful",
+        buttons: [
+          { key: "settings", label: "Open Settings", tone: "primary" },
+          { key: "later", label: "Not now", tone: "secondary" },
+        ],
+      });
+      if (choice === "settings") Linking.openSettings();
+      return null;
     }
     const opts = {
       base64: true,
@@ -113,68 +164,159 @@ export default function Add() {
         ? await ImagePicker.launchCameraAsync(opts)
         : await ImagePicker.launchImageLibraryAsync(opts);
 
-    if (result.canceled) return;
+    if (result.canceled) return null;
     const asset = result.assets[0];
     if (!asset.base64) {
-      Alert.alert("Oops", "Couldn't read that image.");
-      return;
+      await dialog.show({
+        title: "Image could not be read",
+        message: "That image could not be processed. Please choose a different photo.",
+        mood: "sad",
+      });
+      return null;
     }
+    return { base64: asset.base64, mime: asset.mimeType ?? undefined, uri: asset.uri };
+  };
 
+  // ── scanning ─────────────────────────────────────────────
+  // Works for a receipt (money paid) and for a payslip or transfer notice (money
+  // received), as a photo or a PDF. A clear read is saved straight away, with the
+  // file attached as proof; the Undo button on the confirmation is the safety
+  // net, because there is no edit screen. A read that is missing the amount or
+  // looks shaky is NOT saved: it fills the form instead, so a wrong number or a
+  // wrong direction never lands unseen.
+  const scanFile = async (file: Photo) => {
     setScanning(true);
     try {
-      const r = await scanReceipt(asset.base64, asset.mimeType ?? "image/jpeg");
-      changeType("expense");
+      const r = await scanReceipt(file.base64, file.mime ?? "image/jpeg");
+
+      if (isClearRead(r) && r.amount && user) {
+        const saved = await saveScan(user.id, file, r);
+        setScanning(false);
+        const choice = await dialog.show({
+          title: saved.title,
+          message: saved.lines.join("\n"),
+          mood: "party",
+          buttons: [
+            { key: "history", label: "View in History", tone: "primary" },
+            { key: "undo", label: "Undo this entry", tone: "secondary" },
+          ],
+        });
+        if (choice === "history") {
+          router.navigate("/(tabs)/history");
+        } else if (choice === "undo") {
+          try {
+            await deleteTransaction(user.id, saved.id);
+          } catch {
+            await dialog.show({
+              title: "Entry could not be removed",
+              message: "Please open History and delete it from there.",
+              mood: "sad",
+            });
+          }
+        }
+        return;
+      }
+
+      // Not saved: hand it to the person to check. The file is kept so it is
+      // still attached when they save.
+      changeType(r.type);
+      setReceipt(file);
       if (r.amount) setAmount(String(r.amount));
       if (r.category) setCategory(r.category);
       if (r.merchant) setNote(r.merchant);
-      // Only override the date when the receipt actually had a legible one.
+      // Only override the date when the file actually had a legible one.
       // Otherwise today stands, which is what the field already shows.
       if (r.date) setDate(r.date);
 
-      // An old receipt is the case most likely to confuse someone: it saves
-      // correctly, but every total on Home covers the current month only, so
-      // the balance appears not to move at all. Lead with that rather than
-      // leaving it to be noticed in the date field.
-      if (r.date && !isThisMonth(r.date)) {
-        Alert.alert(
-          "This receipt isn't from this month",
-          `It's dated ${fmtDate(r.date)}, so saving it now files it under ` +
-            `${monthLabel(r.date)} — your ${monthLabel(new Date())} balance won't change.\n\n` +
-            `If that's wrong, tap the date below and set it yourself before saving.`
-        );
-      } else {
-        // Say what was and wasn't read, rather than a blanket "Scanned!" — the
-        // user can only check what they know to look at.
-        const notes: string[] = [];
-        if (!r.amount) notes.push("couldn't read the total");
-        if (!r.date) notes.push("couldn't read a date, so it's filed as today");
-        // Below ~0.6 the model is telling us the image was hard to read.
-        const shaky = r.confidence !== null && r.confidence < 0.6;
-
-        if (notes.length > 0 || shaky) {
-          Alert.alert(
-            "Scanned — please double-check 🦫",
-            notes.length > 0
-              ? `Kapy ${notes.join(", and ")}. Check everything below before saving.`
-              : "That photo was hard to read. Check the details below before saving."
-          );
-        } else {
-          Alert.alert("Scanned! 🦫", "Check the details below, then tap Save.");
-        }
-      }
+      // Say what was and wasn't read, rather than a blanket "Scanned!". The
+      // person can only check what they know to look at.
+      const reasons: string[] = [];
+      if (!r.amount) reasons.push("Kapy could not read the amount.");
+      if (!r.date) reasons.push("Kapy could not read the date, so it has been filed as today.");
+      if (reasons.length === 0) reasons.push("The file was difficult to read.");
+      setScanning(false);
+      await dialog.show({
+        title: "Please review this document",
+        message: `${reasons.join(" ")} It has been entered as ${
+          r.type === "income" ? "money received" : "money paid"
+        }, and has not been saved yet. Please review the details below, then tap Save.`,
+        mood: "careful",
+        buttons: [{ key: "ok", label: "Review details", tone: "primary" }],
+      });
     } catch (e: any) {
-      Alert.alert("Scan failed", e.message ?? "Try again.");
+      setScanning(false);
+      await dialog.show({
+        title: "Scan unsuccessful",
+        message: e?.message ?? "The file could not be scanned. Please try again.",
+        mood: "sad",
+      });
     } finally {
       setScanning(false);
     }
   };
 
-  const onScanPress = () => {
-    Alert.alert("Add receipt", "Choose a source", [
-      { text: "Take photo", onPress: () => pickAndScan("camera") },
-      { text: "Choose from gallery", onPress: () => pickAndScan("library") },
-      { text: "Cancel", style: "cancel" },
-    ]);
+  const pickAndScan = async (source: "camera" | "library") => {
+    const photo = await pickPhoto(source);
+    if (photo) await scanFile(photo);
+  };
+
+  /** A file from the Files app: a PDF, or an image saved there. Null when it could not be used. */
+  const chooseFile = async (): Promise<Photo | null> => {
+    const picked = await pickDocument();
+    if (picked.ok) return picked.file;
+    if (picked.reason !== "canceled") {
+      await dialog.show({ ...documentProblem(picked.reason), mood: "sad" });
+    }
+    return null;
+  };
+
+  const scanFromFiles = async () => {
+    const file = await chooseFile();
+    if (file) await scanFile(file);
+  };
+
+  // A source menu in our own dialog rather than Alert.alert: Android shows at
+  // most three Alert buttons, and there are four choices. iOS also cannot open
+  // a picker while the dialog is still closing, so wait a moment first.
+  const chooseSource = async (title: string, message: string) => {
+    const pick = await dialog.show({
+      title,
+      message,
+      mood: "chill",
+      buttons: [
+        { key: "camera", label: "Take photo", tone: "primary" },
+        { key: "library", label: "Choose from gallery", tone: "secondary" },
+        { key: "file", label: "Choose a PDF or file", tone: "secondary" },
+        { key: "cancel", label: "Cancel", tone: "secondary" },
+      ],
+    });
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    return pick === "camera" || pick === "library" || pick === "file" ? pick : null;
+  };
+
+  const onScanPress = async () => {
+    const pick = await chooseSource(
+      "Scan a receipt or document",
+      "Receipts, payslips and transfer notices are read for you."
+    );
+    if (pick === "file") await scanFromFiles();
+    else if (pick) await pickAndScan(pick);
+  };
+
+  const attachPhoto = async (source: "camera" | "library") => {
+    const photo = await pickPhoto(source);
+    if (photo) setReceipt(photo);
+  };
+
+  const attachFile = async () => {
+    const file = await chooseFile();
+    if (file) setReceipt(file);
+  };
+
+  const onAttachPress = async () => {
+    const pick = await chooseSource("Attach proof", "Keep the receipt, payslip or notice with this entry.");
+    if (pick === "file") await attachFile();
+    else if (pick) await attachPhoto(pick);
   };
 
   const selected = cat(category);
@@ -239,10 +381,10 @@ export default function Add() {
           </View>
           <View style={{ flex: 1 }}>
             <Text style={styles.scanTitle}>
-              {scanning ? "Reading receipt…" : "Scan a receipt"}
+              {scanning ? "Reading document…" : "Scan a receipt or document"}
             </Text>
             <Text style={styles.scanSub}>
-              {scanning ? "Kapy is working it out" : "Let Kapy fill this in for you"}
+              {scanning ? "Kapy is working it out" : "Photo or PDF. Kapy reads it and saves it for you"}
             </Text>
           </View>
           {!scanning && (
@@ -289,7 +431,7 @@ export default function Add() {
               <Text style={styles.hintText}>
                 {selected.type === "savings" ? (
                   <>
-                    Goes to <Text style={styles.hintStrong}>Savings</Text> — set aside,
+                    Goes to <Text style={styles.hintStrong}>Savings</Text>: set aside,
                     not spent
                   </>
                 ) : (
@@ -303,6 +445,55 @@ export default function Add() {
                 )}
               </Text>
             </View>
+          )}
+        </View>
+
+        {/* Optional proof, kept with the transaction */}
+        <View style={styles.field}>
+          <Text style={styles.label}>{isIncome ? "PROOF (OPTIONAL)" : "RECEIPT (OPTIONAL)"}</Text>
+          {receipt ? (
+            <View style={styles.scan}>
+              {isPdfFile(receipt) ? (
+                <View style={[styles.thumb, styles.pdfThumb]}>
+                  <Ionicons name="document-text-outline" size={22} color={theme.primary} />
+                </View>
+              ) : (
+                <Image source={{ uri: receipt.uri }} style={styles.thumb} />
+              )}
+              <View style={{ flex: 1 }}>
+                <Text style={styles.scanTitle} numberOfLines={1}>
+                  {isPdfFile(receipt) ? receipt.name ?? "PDF attached" : "Photo attached"}
+                </Text>
+                <Text style={styles.scanSub}>
+                  Saved with this {isIncome ? "income" : "expense"} as proof
+                </Text>
+              </View>
+              <Pressable
+                onPress={() => setReceipt(null)}
+                hitSlop={10}
+                accessibilityRole="button"
+                accessibilityLabel="Remove file"
+              >
+                <Ionicons name="close-circle" size={24} color={theme.muted} />
+              </Pressable>
+            </View>
+          ) : (
+            <Pressable
+              style={({ pressed }) => [styles.scan, pressed && { opacity: 0.7 }]}
+              onPress={onAttachPress}
+              accessibilityRole="button"
+            >
+              <View style={styles.scanIcon}>
+                <Ionicons name="attach-outline" size={20} color={theme.primary} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.scanTitle}>Attach a photo or PDF</Text>
+                <Text style={styles.scanSub}>
+                  {isIncome ? "Keep the payslip or notice as proof" : "Keep the receipt as proof"}
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={theme.muted} />
+            </Pressable>
           )}
         </View>
       </ScrollView>
@@ -319,6 +510,7 @@ export default function Add() {
           </Text>
         </Pressable>
       </View>
+      {dialog.element}
     </KeyboardAvoidingView>
   );
 }
@@ -381,6 +573,8 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+  thumb: { width: 38, height: 38, borderRadius: 8, backgroundColor: theme.border },
+  pdfThumb: { alignItems: "center", justifyContent: "center", backgroundColor: theme.accentSoft },
   scanTitle: { fontSize: theme.size.body, fontWeight: "700", color: theme.text },
   scanSub: { fontSize: theme.size.caption, color: theme.muted, marginTop: 1 },
 

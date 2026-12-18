@@ -20,6 +20,7 @@ import { Card, ProgressBar, SectionHeader, StatCard } from "../components/ui/car
 import { ScreenHeader } from "../components/ui/controls";
 import { theme } from "../constants/theme";
 import { useAuth } from "../lib/auth-context";
+import { clearKapyChat } from "../lib/kapy-storage";
 import {
   deleteAccount,
   saveUsername,
@@ -27,6 +28,7 @@ import {
   type UserProfile,
 } from "../lib/db";
 import { useFinance } from "../lib/finance-context";
+import { deriveTotals } from "../lib/derive";
 import { fmt, isThisMonth } from "../lib/format";
 import { USERNAME_MAX, validateUsername } from "../lib/password";
 import { supabase } from "../lib/supabase";
@@ -114,9 +116,7 @@ export default function Profile() {
     setGoal(String(profile.savingsGoal ?? ""));
   }, [profile]);
 
-  const spent = transactions
-    .filter((t) => t.type === "expense" && t.category !== "savings" && isThisMonth(t.date))
-    .reduce((s, t) => s + t.amount, 0);
+  const { spent } = deriveTotals(transactions, profile);
   const inc = profile?.income ?? 0;
   const sg = profile?.savingsGoal ?? 0;
   const savingsRate = inc > 0 ? Math.round((sg / inc) * 100) : 0;
@@ -202,6 +202,8 @@ export default function Profile() {
     setDeletingBusy(true);
     try {
       await deleteAccount();
+      // The saved Kapy conversation lives on this phone, so remove it with the account.
+      if (user) await clearKapyChat(user.id);
       setDeleting(false);
       // Clear the local session too. The server one is already gone, so
       // without this the app would sit holding a token for a user that no

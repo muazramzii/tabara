@@ -1,11 +1,15 @@
-// The month's money maths, as a pure function.
+// The money maths, as a pure function.
 //
 // Extracted from finance-context so it can be tested without mounting a React
 // provider. This is the calculation that decides every number on the home
-// screen, and it has already been wrong once — income and savings transfers
-// were ignored, so only spending moved the balance. Logic this central should
-// be verifiable directly rather than only through the UI.
+// screen, so it should be verifiable directly rather than only through the UI.
+//
+// Two different questions, kept apart:
+//   balance  what you actually have: every transaction ever, carried forward.
+//   budget   what this month may spend: the profile's salary is the plan,
+//            and it never counts toward the balance until it is recorded.
 
+import { ADJUSTMENT_CATEGORY_ID } from "../constants/categories";
 import type { Transaction, UserProfile } from "./db";
 import { isThisMonth } from "./format";
 
@@ -16,18 +20,30 @@ export type Derived = {
   spent: number;
   /** Money moved into savings this month. */
   saved: number;
+  /** Money moved into savings over all time. */
+  savedTotal: number;
   /** Income transactions logged this month. */
   earned: number;
-  /** Monthly income from the profile, plus anything earned. */
+  /** This month's planning income: salary (planned or logged) plus other income. */
   income: number;
-  /** What is left after spending and setting money aside. */
+  /** Money in hand: all income minus all spending and savings, ever. */
   balance: number;
   /** Income minus the savings goal — what there is to spend. */
   budget: number;
   remaining: number;
   savingsGoal: number;
+  /** A salary is set in the profile but none is recorded for this month. */
+  salaryPending: boolean;
   mood: Mood;
 };
+
+/** True for the entry that corrects the balance. It is not income or spending. */
+export const isAdjustment = (t: Pick<Transaction, "category">) =>
+  t.category === ADJUSTMENT_CATEGORY_ID;
+
+// All sums run on whole sen, so long histories cannot drift by fractions.
+const toSen = (rm: number) => Math.round(rm * 100);
+const sumSen = (txns: Transaction[]) => txns.reduce((s, t) => s + toSen(t.amount), 0);
 
 export function computeMood(spent: number, budget: number): Mood {
   if (budget <= 0)
@@ -44,42 +60,65 @@ export function deriveTotals(
   transactions: Transaction[],
   profile: UserProfile | null
 ): Derived {
-  const baseIncome = profile?.income ?? 0;
+  const salaryPlan = profile?.income ?? 0;
   const savingsGoal = profile?.savingsGoal ?? 0;
 
-  const thisMonth = transactions.filter((t) => isThisMonth(t.date));
+  const balanceSen =
+    sumSen(transactions.filter((t) => t.type === "income")) -
+    sumSen(transactions.filter((t) => t.type === "expense"));
 
-  // Income transactions were previously ignored entirely, so logging a
-  // salary changed nothing on screen. They now add to what came in.
-  const earned = thisMonth
-    .filter((t) => t.type === "income")
-    .reduce((sum, t) => sum + t.amount, 0);
+  const real = transactions.filter((t) => !isAdjustment(t));
+  const thisMonth = real.filter((t) => isThisMonth(t.date));
 
   // Moving money into savings is stored as an expense in the "savings"
   // category. It leaves your spendable pool, but it is not *spending* — so
   // it's tracked separately and no longer counts against the budget or
   // makes Kapy stressed.
-  const saved = thisMonth
-    .filter((t) => t.type === "expense" && t.category === "savings")
-    .reduce((sum, t) => sum + t.amount, 0);
+  const isSavings = (t: Transaction) => t.type === "expense" && t.category === "savings";
 
-  const spent = thisMonth
-    .filter((t) => t.type === "expense" && t.category !== "savings")
-    .reduce((sum, t) => sum + t.amount, 0);
+  const incomes = thisMonth.filter((t) => t.type === "income");
+  const salarySen = sumSen(incomes.filter((t) => t.category === "salary"));
+  const earnedSen = sumSen(incomes);
 
-  const income = baseIncome + earned;
-  const balance = income - spent - saved;
+  // A recorded salary replaces the planned one rather than adding to it, so
+  // the same pay is never counted twice.
+  const income = (Math.max(toSen(salaryPlan), salarySen) + earnedSen - salarySen) / 100;
+
+  const saved = sumSen(thisMonth.filter(isSavings)) / 100;
+  const spent = sumSen(thisMonth.filter((t) => t.type === "expense" && !isSavings(t))) / 100;
   const budget = Math.max(income - savingsGoal, 0);
 
   return {
     spent,
     saved,
-    earned,
+    savedTotal: sumSen(real.filter(isSavings)) / 100,
+    earned: earnedSen / 100,
     income,
-    balance,
+    balance: balanceSen / 100,
     budget,
     remaining: budget - spent,
     savingsGoal,
+    salaryPending: salaryPlan > 0 && salarySen === 0,
     mood: computeMood(spent, budget),
   };
 }
+
+/**
+ * The 50/30/20 targets. A savings goal takes its own share first and needs and
+ * wants split what is left 5:3, so the three never add up to more than income.
+ * With a goal of exactly 20% this is plain 50/30/20.
+ */
+export function budgetSplit(income: number, savingsGoal: number) {
+  const total = Math.max(income, 0);
+  const savings = savingsGoal > 0 ? Math.min(savingsGoal, total) : total * 0.2;
+  const rest = total - savings;
+  const needs = (rest * 5) / 8;
+  const wants = rest - needs;
+  const needsPct = total > 0 ? Math.round((needs / total) * 100) : 50;
+  const savingsPct = total > 0 ? Math.round((savings / total) * 100) : 20;
+  return { needs, wants, savings, needsPct, savingsPct, wantsPct: 100 - needsPct - savingsPct };
+}
+
+/** The signed correction that makes the balance equal what the person says they have. */
+export const adjustmentFor = (balance: number, actual: number) =>
+  (toSen(actual) - toSen(balance)) / 100;

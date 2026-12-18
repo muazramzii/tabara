@@ -76,6 +76,31 @@ Deno.serve(async (req: Request) => {
       auth: { autoRefreshToken: false, persistSession: false },
     });
 
+    // Receipt photos live in Storage, which the database cascade does not
+    // touch, so remove them first. Best effort: a failure here is logged but
+    // must not stop the account from being deleted, which is what the person
+    // asked for. Leftover files are private and unreachable once the user is
+    // gone.
+    try {
+      const bucket = admin.storage.from("receipts");
+      for (let round = 0; round < 50; round++) {
+        const { data: files, error: listError } = await bucket.list(user.id, { limit: 100 });
+        if (listError || !files || files.length === 0) {
+          if (listError) logDbError("delete-account", listError);
+          break;
+        }
+        const { error: removeError } = await bucket.remove(
+          files.map((f) => `${user.id}/${f.name}`)
+        );
+        if (removeError) {
+          logDbError("delete-account", removeError);
+          break;
+        }
+      }
+    } catch (e) {
+      logUnexpected("delete-account", e);
+    }
+
     // One call, and the cascade takes the profile and transactions with it.
     // Deleting the rows separately first would risk emptying someone's account
     // and then failing to remove it, which is worse than failing outright.

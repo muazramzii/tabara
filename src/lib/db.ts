@@ -1,3 +1,6 @@
+import { toSafeError, toSafeFunctionError, safeServerMessage, AppError } from "./errors";
+import { isReceiptPath } from "./receipt-path";
+import { removeReceipt } from "./receipts";
 import { supabase } from "./supabase";
 
 export type TxnType = "expense" | "income";
@@ -9,6 +12,8 @@ export interface Transaction {
   category: string;
   note?: string;
   date: Date;
+  /** Where the attached receipt photo is stored. Absent when there isn't one. */
+  receiptPath?: string;
 }
 
 export interface UserProfile {
@@ -28,6 +33,7 @@ type TransactionRow = {
   category: string | null;
   note: string | null;
   date: string;
+  receipt_path?: string | null;
 };
 
 function toTransaction(row: TransactionRow): Transaction {
@@ -38,6 +44,7 @@ function toTransaction(row: TransactionRow): Transaction {
     category: row.category ?? "other",
     note: row.note ?? undefined,
     date: row.date ? new Date(row.date) : new Date(),
+    receiptPath: isReceiptPath(row.receipt_path) ? row.receipt_path : undefined,
   };
 }
 
@@ -60,7 +67,7 @@ export async function saveUserProfile(uid: string, p: UserProfile) {
   const { error } = await supabase
     .from("profiles")
     .upsert(payload, { onConflict: "id" });
-  if (error) throw error;
+  if (error) throw toSafeError(error);
 }
 
 export async function getUserProfile(uid: string): Promise<UserProfile | null> {
@@ -70,7 +77,7 @@ export async function getUserProfile(uid: string): Promise<UserProfile | null> {
     .eq("id", uid)
     .maybeSingle(); // no row yet is a normal state, not an error
 
-  if (error) throw error;
+  if (error) throw toSafeError(error);
   if (!data) return null;
 
   return {
@@ -93,8 +100,15 @@ export async function deleteAccount(): Promise<void> {
   const { data, error } = await supabase.functions.invoke("delete-account", {
     body: {},
   });
-  if (error) throw new Error(error.message ?? "Couldn't delete the account.");
-  if (data?.error) throw new Error(data.error);
+  if (error) {
+    throw await toSafeFunctionError(error, "Couldn't delete the account. Try again.");
+  }
+  if (data?.error) {
+    throw new AppError(
+      safeServerMessage(data.error) ?? "Couldn't delete the account. Try again.",
+      "function_error"
+    );
+  }
 }
 
 /**
@@ -113,7 +127,7 @@ export async function saveUsername(uid: string, username: string) {
       { id: uid, username, updated_at: new Date().toISOString() },
       { onConflict: "id" }
     );
-  if (error) throw error;
+  if (error) throw toSafeError(error);
 }
 
 export async function saveBudgets(uid: string, budgets: Record<string, number>) {
@@ -123,7 +137,7 @@ export async function saveBudgets(uid: string, budgets: Record<string, number>) 
     { id: uid, budgets, updated_at: new Date().toISOString() },
     { onConflict: "id" }
   );
-  if (error) throw error;
+  if (error) throw toSafeError(error);
 }
 
 // ── Transactions ─────────────────────────────────────────
@@ -136,39 +150,102 @@ export async function addTransaction(
     note?: string;
     /** When it actually happened. Defaults to now, so old callers are unaffected. */
     date?: Date;
+    /** Path of an uploaded receipt photo (see receipts.ts). Optional. */
+    receiptPath?: string;
   }
-) {
-  const { error } = await supabase.from("transactions").insert({
+): Promise<{ id: string }> {
+  const row: Record<string, unknown> = {
     user_id: uid,
     amount: txn.amount,
     type: txn.type,
     category: txn.category,
     note: txn.note ? txn.note : null, // empty note stays null, not ""
     date: (txn.date ?? new Date()).toISOString(),
-  });
-  if (error) throw error;
+  };
+  // Only sent when there is one, so saving without a photo never depends on
+  // the receipt column existing.
+  if (txn.receiptPath) row.receipt_path = txn.receiptPath;
+
+  const { data, error } = await supabase
+    .from("transactions")
+    .insert(row)
+    .select("id")
+    .single();
+  if (error) throw toSafeError(error);
+  openTransactionLists.forEach((reload) => reload());
+  return { id: String(data.id) };
 }
+
+// Reloaders of the lists currently open via listenTransactions. Supabase
+// Realtime cannot filter DELETE events, so the user_id-filtered subscription
+// below never hears about a delete; deleteTransaction reloads them instead,
+// and addTransaction does too so a save never waits on Realtime.
+const openTransactionLists = new Set<() => void>();
 
 export async function deleteTransaction(uid: string, id: string) {
   // The user_id filter is belt-and-braces — RLS already blocks deleting
   // someone else's row, but this makes the intent explicit.
-  const { error } = await supabase
+  // Ask for the deleted row back so its receipt photo can go with it. If the
+  // receipt column doesn't exist yet there is nothing to ask for, so delete
+  // plainly.
+  let result = await supabase
     .from("transactions")
     .delete()
     .eq("id", id)
-    .eq("user_id", uid);
-  if (error) throw error;
+    .eq("user_id", uid)
+    .select("receipt_path");
+  if (result.error && isMissingColumn(result.error)) {
+    result = await supabase
+      .from("transactions")
+      .delete()
+      .eq("id", id)
+      .eq("user_id", uid)
+      .select("id");
+  }
+  if (result.error) throw toSafeError(result.error);
+
+  // Removed only after the row is gone, so a failed delete never loses a photo.
+  for (const row of (result.data ?? []) as { receipt_path?: string | null }[]) {
+    await removeReceipt(row.receipt_path);
+  }
+  openTransactionLists.forEach((reload) => reload());
 }
 
-export async function fetchTransactions(uid: string): Promise<Transaction[]> {
-  const { data, error } = await supabase
-    .from("transactions")
-    .select("id, amount, type, category, note, date")
-    .eq("user_id", uid)
-    .order("date", { ascending: false });
+// Postgres "undefined_column". Seen when the app is newer than the database.
+const isMissingColumn = (e: { code?: string }) => e.code === "42703";
 
-  if (error) throw error;
-  return (data ?? []).map((row) => toTransaction(row as TransactionRow));
+// The server returns at most 1000 rows per request. The balance is a sum over
+// the whole history, so every page has to be read.
+const PAGE_SIZE = 1000;
+
+export async function fetchTransactions(uid: string): Promise<Transaction[]> {
+  const rows: TransactionRow[] = [];
+  // The app can be newer than the database for a while (a new column is added
+  // by a migration that is applied separately). If the receipt column isn't
+  // there yet, read without it rather than showing an empty list.
+  let columns = "id, amount, type, category, note, date, receipt_path";
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const page = () =>
+      supabase
+        .from("transactions")
+        .select(columns)
+        .eq("user_id", uid)
+        .order("date", { ascending: false })
+        .order("id", { ascending: false })
+        .range(from, from + PAGE_SIZE - 1);
+
+    let { data, error } = await page();
+    if (error && isMissingColumn(error)) {
+      columns = "id, amount, type, category, note, date";
+      ({ data, error } = await page());
+    }
+
+    if (error) throw toSafeError(error);
+    // `columns` is a runtime string, so the client can't infer the row shape.
+    rows.push(...((data ?? []) as unknown as TransactionRow[]));
+    if ((data?.length ?? 0) < PAGE_SIZE) break;
+  }
+  return rows.map(toTransaction);
 }
 
 // Realtime rejects `.on()` on a channel that has already been subscribed, and
@@ -201,13 +278,14 @@ export function listenTransactions(
       if (!cancelled) cb(txns);
     } catch (e: any) {
       if (!cancelled) {
-        if (onError) onError(e?.message ?? "Couldn't load your transactions.");
+        if (onError) onError(toSafeError(e, "Couldn't load your transactions.").message);
         else cb([]); // no handler passed — keep the old behaviour
       }
     }
   };
 
   load();
+  openTransactionLists.add(load);
 
   const channel = supabase
     .channel(`transactions:${uid}:${++channelSeq}`)
@@ -225,6 +303,7 @@ export function listenTransactions(
 
   return () => {
     cancelled = true;
+    openTransactionLists.delete(load);
     supabase.removeChannel(channel);
   };
 }

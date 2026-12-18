@@ -84,7 +84,7 @@ export default function ResetPassword() {
       const { error } = await supabase.auth.updateUser({ password });
       if (error) throw error;
 
-      Alert.alert("Password updated", "You're all set — welcome back 🦫");
+      Alert.alert("Password updated", "You are all set. Welcome back.");
       router.replace("/(tabs)");
     } catch (e: any) {
       Alert.alert("Couldn't update password", e.message ?? "Try again.");

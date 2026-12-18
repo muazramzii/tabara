@@ -5,7 +5,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { deriveTotals } from "../src/lib/derive";
+import { adjustmentFor, budgetSplit, deriveTotals } from "../src/lib/derive";
 import type { Transaction } from "../src/lib/db";
 
 let seq = 0;
@@ -38,23 +38,104 @@ test("empty account produces zeros, not NaN", () => {
 });
 
 test("income adds to the balance", () => {
-  const d = deriveTotals([txn(500, "income", "salary")], profile(1000));
+  const d = deriveTotals([txn(500, "income", "freelance")], profile(1000));
   assert.equal(d.earned, 500);
-  assert.equal(d.income, 1500, "profile income plus what was earned");
-  assert.equal(d.balance, 1500);
+  assert.equal(d.income, 1500, "planned salary plus other income, for the budget");
+  assert.equal(d.balance, 500, "the planned salary is not money in hand until recorded");
 });
 
 test("spending deducts from the balance", () => {
-  const d = deriveTotals([txn(200, "expense", "food")], profile(1000));
+  const d = deriveTotals(
+    [txn(1000, "income", "salary"), txn(200, "expense", "food")],
+    profile(1000)
+  );
   assert.equal(d.spent, 200);
   assert.equal(d.balance, 800);
 });
 
 test("savings leaves the balance but is not spending", () => {
-  const d = deriveTotals([txn(300, "expense", "savings")], profile(1000));
+  const d = deriveTotals(
+    [txn(1000, "income", "salary"), txn(300, "expense", "savings")],
+    profile(1000)
+  );
   assert.equal(d.saved, 300);
   assert.equal(d.spent, 0, "a savings transfer is not spending");
   assert.equal(d.balance, 700, "but it does leave the spendable pool");
+});
+
+test("the balance carries over from earlier months", () => {
+  const d = deriveTotals(
+    [
+      txn(1000, "income", "salary", lastMonth()),
+      txn(300, "expense", "food", lastMonth()),
+      txn(200, "expense", "savings", lastMonth()),
+      txn(50, "expense", "food"),
+    ],
+    profile(1000)
+  );
+  assert.equal(d.balance, 450);
+  assert.equal(d.spent, 50, "but spending is this month only");
+  assert.equal(d.saved, 0);
+  assert.equal(d.savedTotal, 200, "savings are kept across months too");
+});
+
+test("a recorded salary replaces the planned one instead of adding to it", () => {
+  const same = deriveTotals([txn(1700, "income", "salary")], profile(1700));
+  assert.equal(same.income, 1700);
+  assert.equal(same.salaryPending, false);
+
+  const short = deriveTotals([txn(100, "income", "salary")], profile(1700));
+  assert.equal(short.income, 1700, "a part payment does not add on top of the plan");
+
+  const more = deriveTotals([txn(1900, "income", "salary")], profile(1700));
+  assert.equal(more.income, 1900);
+});
+
+test("salary is pending only while none is recorded this month", () => {
+  assert.equal(deriveTotals([], profile(1700)).salaryPending, true);
+  assert.equal(
+    deriveTotals([txn(1700, "income", "salary", lastMonth())], profile(1700)).salaryPending,
+    true
+  );
+  assert.equal(deriveTotals([], profile(0)).salaryPending, false, "no salary to expect");
+});
+
+test("a balance adjustment moves the balance and nothing else", () => {
+  const before = [txn(100, "expense", "food")];
+  const up = deriveTotals(
+    [...before, txn(600, "income", "balance_adjustment")],
+    profile(1000)
+  );
+  assert.equal(up.balance, 500);
+  assert.equal(up.earned, 0, "a correction is not income");
+  assert.equal(up.income, 1000);
+  assert.equal(up.spent, 100);
+
+  const down = deriveTotals(
+    [...before, txn(40, "expense", "balance_adjustment")],
+    profile(1000)
+  );
+  assert.equal(down.balance, -140);
+  assert.equal(down.spent, 100, "a downward correction is not spending");
+});
+
+test("adjustmentFor gives the correction that reaches the real balance", () => {
+  assert.equal(adjustmentFor(-1292.65, 500), 1792.65);
+  assert.equal(adjustmentFor(100.3, 100.1), -0.2);
+  assert.equal(adjustmentFor(250, 250), 0);
+});
+
+test("the 50/30/20 targets never add up to more than income", () => {
+  const plain = budgetSplit(1700, 0);
+  assert.deepEqual([plain.needs, plain.wants, plain.savings], [850, 510, 340]);
+  assert.deepEqual([plain.needsPct, plain.wantsPct, plain.savingsPct], [50, 30, 20]);
+
+  const bigGoal = budgetSplit(1700, 400);
+  assert.deepEqual([bigGoal.needs, bigGoal.wants, bigGoal.savings], [812.5, 487.5, 400]);
+  assert.equal(bigGoal.needsPct + bigGoal.wantsPct + bigGoal.savingsPct, 100);
+
+  const all = budgetSplit(100, 500);
+  assert.deepEqual([all.needs, all.wants, all.savings], [0, 0, 100]);
 });
 
 test("savings does not count against the budget", () => {
@@ -65,21 +146,6 @@ test("savings does not count against the budget", () => {
     withNothing.remaining,
     "moving money to savings must not eat the spending budget"
   );
-});
-
-test("the three kinds of money combine correctly", () => {
-  const d = deriveTotals(
-    [
-      txn(500, "income", "salary"),
-      txn(200, "expense", "food"),
-      txn(100, "expense", "savings"),
-    ],
-    profile(1000)
-  );
-  assert.equal(d.income, 1500);
-  assert.equal(d.spent, 200);
-  assert.equal(d.saved, 100);
-  assert.equal(d.balance, 1200, "1500 in, 200 spent, 100 set aside");
 });
 
 test("only this month counts", () => {
@@ -130,31 +196,14 @@ test("decimal amounts stay accurate to the sen", () => {
   assert.ok(Math.abs(d.spent - 30.3) < 0.000001, `got ${d.spent}`);
 });
 
-test("a missing profile yields a negative balance — callers must not render it early", () => {
-  // This is the shape of a real bug. deriveTotals is right to treat a missing
-  // profile as income zero: a brand new account genuinely has none. But a
-  // screen that renders this while the profile is still loading shows minus
-  // everything the user has ever spent, on data that is perfectly correct.
-  //
-  // FinanceProvider therefore reports loading until BOTH the profile and the
-  // transactions have resolved, and keeps the last known profile when a
-  // refresh fails rather than blanking it. If either guarantee is removed,
-  // Home starts showing numbers like the one asserted below.
-  const spend: Transaction[] = [
+test("the balance does not depend on the profile having loaded", () => {
+  // It used to: a profile still in flight read as income zero and Home showed
+  // minus everything ever spent. The balance is now the transactions alone.
+  const txns: Transaction[] = [
+    txn(1800, "income", "salary"),
     txn(645.1, "expense", "food"),
     txn(400, "expense", "savings"),
   ];
-
-  const withProfile = deriveTotals(spend, profile(1800, 400));
-  // Compared to the sen: 1800 - 645.10 - 400 lands on 754.9000000000001 in
-  // binary floating point. The UI formats to two decimals so nobody sees
-  // that, but an exact-equality assertion would fail on it.
-  assert.ok(Math.abs(withProfile.balance - 754.9) < 0.005, "what the user should see");
-
-  const withoutProfile = deriveTotals(spend, null);
-  assert.equal(withoutProfile.income, 0);
-  assert.ok(
-    Math.abs(withoutProfile.balance - -1045.1) < 0.005,
-    "and what they saw instead while the profile was in flight"
-  );
+  assert.equal(deriveTotals(txns, profile(1800, 400)).balance, 754.9);
+  assert.equal(deriveTotals(txns, null).balance, 754.9);
 });
