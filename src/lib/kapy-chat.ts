@@ -178,8 +178,15 @@ export function canCancel(messages: ChatMessage[], requestId: string): boolean {
 export function historyForServer(messages: ChatMessage[]): KapyMessage[] {
   return messages
     .filter((m) => m.text.trim().length > 0)
-    .map((m) => ({ role: m.role, text: m.text }));
+    .map((m) => ({ role: m.role, text: m.text.slice(0, HISTORY_CHARS_PER_MESSAGE) }))
+    .slice(-HISTORY_MESSAGES_SENT);
 }
+
+// The server reads only the last 12 messages, 1500 characters each. A saved
+// chat can be far longer than that, so send a bit more than it will use and no
+// more: the request stays small however long the conversation has run.
+export const HISTORY_MESSAGES_SENT = 24;
+export const HISTORY_CHARS_PER_MESSAGE = 1500;
 
 /** One line saying what the database actually stored. */
 export function describeSaved(tx: SavedTransaction): string {

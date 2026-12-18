@@ -20,6 +20,7 @@ import { Card, ProgressBar, SectionHeader, StatCard } from "../components/ui/car
 import { ScreenHeader } from "../components/ui/controls";
 import { theme } from "../constants/theme";
 import { useAuth } from "../lib/auth-context";
+import { clearKapyChat } from "../lib/kapy-storage";
 import {
   deleteAccount,
   saveUsername,
@@ -201,6 +202,8 @@ export default function Profile() {
     setDeletingBusy(true);
     try {
       await deleteAccount();
+      // The saved Kapy conversation lives on this phone, so remove it with the account.
+      if (user) await clearKapyChat(user.id);
       setDeleting(false);
       // Clear the local session too. The server one is already gone, so
       // without this the app would sit holding a token for a user that no

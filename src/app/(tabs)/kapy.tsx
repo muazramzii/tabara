@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -17,10 +17,12 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ProgressBar } from "../../components/ui/cards";
+import { useDialog } from "../../components/ui/app-dialog";
 import { ProposalCardView } from "../../components/ui/proposal-card";
 import { RichText } from "../../components/ui/rich-text";
 import { TAB_BAR_HEIGHT, theme } from "../../constants/theme";
 import { askKapy, confirmKapyTransaction, scanReceipt } from "../../lib/ai";
+import { useAuth } from "../../lib/auth-context";
 import { useFinance } from "../../lib/finance-context";
 import { cat, fmt, isThisMonth } from "../../lib/format";
 import {
@@ -31,6 +33,7 @@ import {
   type ChatMessage,
   type ProposalCard,
 } from "../../lib/kapy-chat";
+import { loadKapyChat, saveKapyChat } from "../../lib/kapy-storage";
 
 const capyAvatar = require("../../assets/capy-chill.png");
 
@@ -103,17 +106,31 @@ function SpendingReview() {
   );
 }
 
+// The chat (messages and the server's conversation context) lives in this
+// screen's state. Keying it by the signed-in account means a different account
+// always gets a brand-new conversation, never the previous person's messages.
+// What Kapy can see of the data is settled on the server by the caller's own
+// token, so this is about not showing one person's chat to another.
 export default function Kapy() {
+  const { user } = useAuth();
+  return <KapyChat key={user?.id ?? "signed-out"} userId={user?.id} />;
+}
+
+const GREETING: ChatMessage = {
+  role: "model",
+  text: "Hey, I'm Kapy 🦫 your money buddy. Ask me anything, or tap a quick question below 👇",
+};
+
+function KapyChat({ userId }: { userId?: string }) {
   const insets = useSafeAreaInsets();
+  const dialog = useDialog();
   const [scanning, setScanning] = useState(false);
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    {
-      role: "model",
-      text: "Hey, I'm Kapy 🦫 your money buddy. Ask me anything, or tap a quick question below 👇",
-    },
-  ]);
+  const [messages, setMessages] = useState<ChatMessage[]>([GREETING]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
+  // False until the saved conversation has been read, so the greeting can never
+  // be written over it and nothing is sent before it is in place.
+  const [hydrated, setHydrated] = useState(!userId);
   const scrollRef = useRef<ScrollViewInstance>(null);
 
   // What the server asked us to remember about the conversation (which period
@@ -121,6 +138,44 @@ export default function Kapy() {
   // arrived, and holds no amounts or text. A ref, so a reply that lands between
   // two renders is never lost.
   const contextRef = useRef<Record<string, unknown> | null>(null);
+
+  // Bring back this account's conversation from the phone.
+  useEffect(() => {
+    if (!userId) return;
+    let alive = true;
+    loadKapyChat(userId).then((stored) => {
+      if (!alive) return;
+      if (stored) {
+        contextRef.current = stored.context;
+        setMessages(stored.messages);
+      }
+      setHydrated(true);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [userId]);
+
+  // Keep it there as the conversation changes.
+  useEffect(() => {
+    if (!userId || !hydrated) return;
+    void saveKapyChat(userId, messages, contextRef.current);
+  }, [userId, hydrated, messages]);
+
+  const clearChat = async () => {
+    const pick = await dialog.show({
+      title: "Clear this chat?",
+      message: "The conversation will be removed from this phone. Your transactions are not affected.",
+      mood: "careful",
+      buttons: [
+        { key: "clear", label: "Clear chat", tone: "destructive" },
+        { key: "keep", label: "Keep chat", tone: "secondary" },
+      ],
+    });
+    if (pick !== "clear") return;
+    contextRef.current = null;
+    setMessages([GREETING]);
+  };
 
   // Card ids with a confirmation in flight, so a double tap cannot send two.
   const confirming = useRef(new Set<string>());
@@ -142,7 +197,7 @@ export default function Kapy() {
 
   const sendMessage = async (text: string) => {
     const t = text.trim();
-    if (!t || loading) return;
+    if (!t || loading || !hydrated) return;
     const next: ChatMessage[] = [...messages, { role: "user", text: t }];
     setMessages(next);
     setInput("");
@@ -280,7 +335,7 @@ export default function Kapy() {
     ]);
   };
 
-  const busy = loading || scanning;
+  const busy = loading || scanning || !hydrated;
 
   return (
     <KeyboardAvoidingView
@@ -308,6 +363,17 @@ export default function Kapy() {
             <Text style={styles.headerSub}>Kapy · sees your real spending</Text>
           </View>
         </View>
+        <Pressable
+          style={({ pressed }) => [
+            styles.clearBtn,
+            (pressed || busy || messages.length <= 1) && { opacity: 0.4 },
+          ]}
+          onPress={clearChat}
+          disabled={busy || messages.length <= 1}
+          accessibilityLabel="Clear chat"
+        >
+          <Ionicons name="trash-outline" size={20} color={theme.primary} />
+        </Pressable>
       </View>
 
       <ScrollView
@@ -387,7 +453,7 @@ export default function Kapy() {
             key={q}
             style={({ pressed }) => [styles.chip, pressed && { opacity: 0.6 }]}
             onPress={() => sendMessage(q)}
-            disabled={loading}
+            disabled={busy}
           >
             <Text style={styles.chipText}>{q}</Text>
           </Pressable>
@@ -428,12 +494,21 @@ export default function Kapy() {
           <Ionicons name="arrow-up" size={20} color={theme.onDark} />
         </Pressable>
       </View>
+      {dialog.element}
     </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: theme.bg },
+  clearBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: theme.accentSoft,
+  },
 
   header: {
     flexDirection: "row",
