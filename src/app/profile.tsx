@@ -39,7 +39,7 @@ import {
   getReminderTime,
   setReminderTime as setReminderTime_,
 } from "../lib/reminders";
-import { achievements, progression, streak, weekActivity } from "../lib/insights";
+import { progression } from "../lib/insights";
 import { AchievementGrid, StreakCard } from "../components/ui/gamification";
 import { TimePicker, formatTime } from "../components/ui/time-picker";
 
@@ -163,8 +163,8 @@ export default function Profile() {
 
   // All three are pure functions of real usage — see lib/insights.ts.
   const prog = progression(transactions, profile);
-  const logStreak = streak(transactions);
-  const badges = achievements(transactions, profile);
+  const { habits } = useFinance();
+  const badges = habits.badges;
 
   // ── unchanged: save ──────────────────────────────────────
   const save = async () => {
@@ -305,7 +305,14 @@ export default function Profile() {
 
         {/* Streak — the card already says "N days in a row", so a heading
             above it would just repeat itself. */}
-        <StreakCard streak={logStreak} week={weekActivity(transactions)} />
+        <StreakCard streak={habits.log} week={habits.week} />
+        <View style={{flexDirection:"row", alignItems:"center", justifyContent:"space-between", paddingHorizontal:16}}>
+          <Text style={{color:theme.text}}>❄️ {habits.freezes ?? "–"} / 3 freezes</Text>
+          {habits.failed ? <Text onPress={habits.reload} style={{color:theme.text}}>Sync failed · Retry</Text>
+            : habits.available ? <Text accessibilityRole="button" onPress={habits.ask}
+              style={{color:theme.text, padding:12, fontWeight:"700"}}>No Spend Today</Text>
+            : habits.noSpend ? <Text style={{color:theme.text}}>🌱 No spend today</Text> : null}
+        </View>
 
         {/* Achievements */}
         <SectionHeader title="Achievements" subtitle="Earned from what you actually track" />

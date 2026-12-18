@@ -11,7 +11,7 @@ import { TransactionItem } from "../../components/ui/transaction-item";
 import { theme } from "../../constants/theme";
 import { useAuth } from "../../lib/auth-context";
 import { useFinance } from "../../lib/finance-context";
-import { buildAlerts, streak, weekActivity } from "../../lib/insights";
+import { buildAlerts } from "../../lib/insights";
 import { cat, fmt, isThisMonth, monthLabel } from "../../lib/format";
 
 const CAPY = {
@@ -74,7 +74,7 @@ export default function Home() {
   // Alerts are live conditions, not a stored feed — the badge shows how many
   // are currently true.
   const alertCount = buildAlerts(transactions, profile).length;
-  const logStreak = streak(transactions);
+  const { habits } = useFinance();
 
   return (
     <ScrollView
@@ -117,7 +117,14 @@ export default function Home() {
 
       {/* The habit hook — placed high because that's what makes it work. */}
       <FadeInView delay={70}>
-        <StreakCard streak={logStreak} week={weekActivity(transactions)} />
+        <StreakCard streak={habits.log} week={habits.week} />
+        <View style={{flexDirection:"row", alignItems:"center", justifyContent:"space-between", paddingHorizontal:16}}>
+          <Text style={{color:theme.text}}>❄️ {habits.freezes ?? "–"} / 3 freezes</Text>
+          {habits.failed ? <Text onPress={habits.reload} style={{color:theme.text}}>Sync failed · Retry</Text>
+            : habits.available ? <Text accessibilityRole="button" onPress={habits.ask}
+              style={{color:theme.text, padding:12, fontWeight:"700"}}>No Spend Today</Text>
+            : habits.noSpend ? <Text style={{color:theme.text}}>🌱 No spend today</Text> : null}
+        </View>
       </FadeInView>
 
       <FadeInView delay={130}>

@@ -1,3 +1,4 @@
+import {useHabits} from "./use-habits";
 import {
     createContext,
     useContext,
@@ -21,6 +22,7 @@ import { deriveTotals, type Derived, type Mood } from "./derive";
 export type { Derived, Mood };
 
 type FinanceState = {
+  habits: ReturnType<typeof useHabits>;
   transactions: Transaction[];
   profile: UserProfile | null;
   loading: boolean;
@@ -112,6 +114,7 @@ export function FinanceProvider({ children }: PropsWithChildren) {
     return unsub;
   }, [uid, attempt]);
 
+  const habits = useHabits(uid, transactions, profile, !loading && !error);
   const derived = useMemo<Derived>(
     () => deriveTotals(transactions, profile),
     [transactions, profile]
@@ -119,7 +122,7 @@ export function FinanceProvider({ children }: PropsWithChildren) {
 
   return (
     <FinanceContext.Provider
-      value={{ transactions, profile, loading, error, derived, refreshProfile, retry }}
+      value={{ habits, transactions, profile, loading, error, derived, refreshProfile, retry }}
     >
       {children}
     </FinanceContext.Provider>

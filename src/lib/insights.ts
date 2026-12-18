@@ -255,10 +255,11 @@ export type Achievement = {
  */
 export function achievements(
   transactions: Transaction[],
-  profile: UserProfile | null
+  profile: UserProfile | null,
+  s: Streak = streak(transactions)
 ): Achievement[] {
   const count = transactions.length;
-  const s = streak(transactions);
+
   const goal = profile?.savingsGoal ?? 0;
   const budgetCount = Object.keys(profile?.budgets ?? {}).length;
 

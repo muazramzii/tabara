@@ -1,3 +1,4 @@
+import {TransactionDetails} from "../../components/ui/transaction-details";
 import { router } from "expo-router";
 import { useMemo, useState } from "react";
 import { Alert, ScrollView, StyleSheet, Text, View } from "react-native";
@@ -25,8 +26,10 @@ export default function History() {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("latest");
 
-  // ── unchanged delete logic ───────────────────────────────
-  const onPress = (t: Transaction) => {
+  const [selected,setSelected]=useState<Transaction|null>(null);
+  const [month,setMonth]=useState<Date|null>(null);
+  const anchor=month??new Date();
+  const remove = (t: Transaction) => {
     const c = cat(t.category);
     Alert.alert(
       c?.label ?? t.category,
@@ -39,6 +42,8 @@ export default function History() {
             if (!user) return;
             try {
               await deleteTransaction(user.id, t.id);
+              setSelected(null);
+              retry();
             } catch {
               Alert.alert("Couldn't delete", "Try again.");
             }
@@ -53,6 +58,7 @@ export default function History() {
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
     return transactions.filter((t) => {
+      if (month && (t.date.getFullYear() !== month.getFullYear() || t.date.getMonth() !== month.getMonth())) return false;
       if (filter === "needs" && cat(t.category)?.type !== "needs") return false;
       if (filter === "wants" && cat(t.category)?.type !== "wants") return false;
       if (!q) return true;
@@ -63,16 +69,24 @@ export default function History() {
         String(t.amount).includes(q)
       );
     });
-  }, [transactions, query, filter]);
+  }, [transactions, query, filter, month]);
 
   const groups = useMemo(() => groupByDay(visible), [visible]);
-  const isFiltered = query.trim().length > 0 || filter !== "latest";
+  const isFiltered = !!month || query.trim().length > 0 || filter !== "latest";
 
   return (
     <View style={[styles.screen, { paddingTop: insets.top + theme.space.md }]}>
       <Text style={styles.screenTitle}>History</Text>
 
       <View style={styles.controls}>
+        <View style={{flexDirection:"row",alignItems:"center",justifyContent:"space-between"}}>
+          <Text accessibilityRole="button" style={styles.month} onPress={()=>setMonth(new Date(anchor.getFullYear(),anchor.getMonth()-1,1))}>‹ Prev</Text>
+          <Text accessibilityRole="button" style={styles.month} onPress={()=>setMonth(month ? null : new Date())}>
+            {month ? month.toLocaleDateString("en-MY",{month:"long",year:"numeric"}) : "All dates"}
+          </Text>
+          <Text accessibilityRole="button" style={styles.month} onPress={()=>setMonth(new Date(anchor.getFullYear(),anchor.getMonth()+1,1))}>Next ›</Text>
+        </View>
+        <Text style={styles.hint}>Tap the centre to switch between this month and all dates</Text>
         <SearchBar value={query} onChangeText={setQuery} />
         <Segmented options={FILTERS} activeKey={filter} onSelect={setFilter} />
       </View>
@@ -109,23 +123,28 @@ export default function History() {
           />
         ) : (
           <>
-            <Text style={styles.hint}>Tap a transaction to delete it</Text>
+            <Text style={styles.hint}>Tap an entry to view, edit or attach a receipt</Text>
             {groups.map((g) => (
               <View key={g.label} style={{ gap: theme.space.sm }}>
                 <Text style={styles.dayLabel}>{g.label}</Text>
                 {g.items.map((t) => (
-                  <TransactionItem key={t.id} txn={t} onPress={onPress} />
+                  <TransactionItem key={t.id} txn={t} onPress={setSelected} />
                 ))}
               </View>
             ))}
           </>
         )}
       </ScrollView>
+      {selected && user && transactions.some(t=>t.id===selected.id) &&
+        <TransactionDetails key={selected.id} txn={selected} uid={user.id} close={()=>setSelected(null)}
+          remove={()=>remove(selected)} reload={retry}/>}
+
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  month: { color:theme.text, paddingVertical:10, fontWeight:"700" },
   screen: { flex: 1, backgroundColor: theme.bg },
   screenTitle: {
     fontSize: theme.size.title,

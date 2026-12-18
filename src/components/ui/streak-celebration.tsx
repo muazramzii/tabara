@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Animated, Easing, Pressable, StyleSheet, Text, View } from "react-native";
 import { theme } from "../../constants/theme";
 import { useFinance } from "../../lib/finance-context";
-import { streak } from "../../lib/insights";
+
 
 // Fires a short flame burst the moment a streak reaches a new high — the
 // reward half of the habit loop. It lives at the root of the app rather than
@@ -75,8 +75,8 @@ function Spark({
 }
 
 export function StreakCelebration() {
-  const { transactions } = useFinance();
-  const current = streak(transactions).current;
+  const { habits } = useFinance();
+  const current = habits.log.current;
 
   const [showing, setShowing] = useState(false);
   const [days, setDays] = useState(0);
